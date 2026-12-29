@@ -1,7 +1,9 @@
-"""Assemble the MuJoCo scene: robot + the site's visual mesh and plates + props.
+"""Assemble the MuJoCo scene: robot + the site's collision plates + props + the
+feet's floor.
 
-The world's three forms are built in `world.py`; this module only puts them in
-one `MjSpec` with the robot (`robot.py`) and the props and compiles it.
+The site is built in `world/`; this module only puts its plates in one
+`MjSpec` with the robot (`entity/robot.py`), the props and the terrain boxes,
+and compiles it.
 
 Collision bitmasks (contype / conaffinity), so that exactly the pairs the sim
 wants touch:
@@ -14,9 +16,9 @@ wants touch:
     stairs         0 / 4      the same, the fitted flights as fixed boxes (stairs.py)
 
 The site's picture is not in the model: the browser gets it as tiles from
-the world's own mesh (site_tiles.py), so the MJB holds the robot, the plates,
+the world's own rectangles (site_tiles.py), so the MJB holds the robot, the plates,
 the props and the terrain pool — a few MB that compile in a second, where
-the 2.5 M-triangle visual mesh made it 628 MB and 5 s (until 2026-10-26).
+a visual mesh in it made it 628 MB and 5 s.
 Geom groups: 1 robot STL visuals (web_view.py sends them to the browser),
 2 props, 3 collision primitives and plates. The lidar
 never asks MuJoCo about any of them — rays go to VoxelGrid for the site and
@@ -24,7 +26,7 @@ to `prop_rays.py` for the props (mj_multiRay scans every geom per ray; 18 k
 plates would cost hundreds of milliseconds a scan).
 
 Props come from the params as a list of dicts (see `PropSpec`): a pushable box
-is a free body with mass; a "person" is a mocap cylinder the node walks between
+is a free body with mass; a "person" is a mocap cylinder the sim walks between
 waypoints. Both are what the planner's dynamic overlay and TerrainLayer's
 `obstacle_memory` are for.
 """
@@ -63,7 +65,7 @@ class PropSpec:
     name: str
     shape: str = "box"  # box | cylinder
     size: tuple[float, ...] = (0.25, 0.25, 0.25)  # half-sizes (box) or (radius, half-height)
-    pos: tuple[float, float, float] = (0.0, 0.0, 0.0)  # z = ground under it; the node lifts it
+    pos: tuple[float, float, float] = (0.0, 0.0, 0.0)  # z = ground under it; the sim lifts it
     mass: float = 5.0
     rgba: tuple[float, float, float, float] = (0.9, 0.6, 0.2, 1.0)
     # A mover is kinematic (mocap): it walks its waypoints at `speed` and turns around
@@ -80,7 +82,6 @@ class SceneInfo:
     trunk_geoms: list[int]
     prop_bodies: dict[str, int]
     prop_mocap_ids: dict[str, int]  # movers only
-    prop_group: int = 2
     storey_bounds: list[float] = field(default_factory=list)
     terrain_mocap_ids: np.ndarray | None = None  # (capacity,) mocap indices of the terrain pool
     terrain_geoms: np.ndarray | None = None  # (capacity,) their geom ids, consecutive
@@ -237,11 +238,8 @@ def scene_key(world: World, robot: RobotModel, props: list[PropSpec], timestep: 
 
 def cached_model(cache_dir: str, key: str, build, log=print) -> mujoco.MjModel:
     """The compiled model for `key` from cache/<map>/scene-<hash>.mjb, else
-    `build()` saved there. With the site's visual mesh in the model
-    (until 2026-10-26) compiling took 4-5 s on dp and each MJB was 628 MB
-    (MuJoCo keeps a BVH per mesh); without it the model is the robot, 18 k
-    plates and the terrain pool. Older scene-*.mjb files are removed: only
-    the current key's is ever loaded."""
+    `build()` saved there. Older scene-*.mjb files are removed: only the
+    current key's is ever loaded."""
     digest = hashlib.sha1(key.encode()).hexdigest()[:12]
     path = os.path.join(cache_dir, f"scene-{digest}.mjb")
     if os.path.isfile(path):
@@ -303,20 +301,9 @@ def set_base_pose(model: mujoco.MjModel, data: mujoco.MjData, info: SceneInfo,
     mujoco.mj_forward(model, data)
 
 
-def base_pose(data: mujoco.MjData, info: SceneInfo) -> tuple[np.ndarray, np.ndarray]:
-    """(pos, quat wxyz) of base_link in the world."""
-    return data.xpos[info.base_body].copy(), data.xquat[info.base_body].copy()
-
-
-def body_frame(data: mujoco.MjData, body: int) -> tuple[np.ndarray, np.ndarray]:
-    """(pos, 3x3 rotation) of a body in the world."""
-    return data.xpos[body].copy(), data.xmat[body].reshape(3, 3).copy()
-
-
-def trunk_in_contact(data: mujoco.MjData, info: SceneInfo) -> bool:
-    trunk = set(info.trunk_geoms)
-    for i in range(data.ncon):
-        c = data.contact[i]
-        if c.geom1 in trunk or c.geom2 in trunk:
-            return True
-    return False
+def body_pose(data: mujoco.MjData, body: int) -> np.ndarray:
+    """4x4 pose of a body in the world."""
+    T = np.eye(4)
+    T[:3, :3] = data.xmat[body].reshape(3, 3)
+    T[:3, 3] = data.xpos[body]
+    return T

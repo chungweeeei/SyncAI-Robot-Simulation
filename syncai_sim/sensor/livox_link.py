@@ -5,7 +5,7 @@ workspace's real livox_ros_driver2 (Livox-SDK2 underneath) finds it, configures
 it and reads its point and IMU packets exactly as it reads the robot's, and
 everything after the driver — Point-LIO, the localizer, lio_bridge, so the
 robot's pose in the map and every planner that starts from it — runs on the
-sim. Nothing in the workspace changes; the sim stays UDP only (no ROS).
+sim. Nothing in the workspace changes, and there is no ROS here.
 
 The protocol, as the vendored Livox-SDK2 and livox_ros_driver2 speak it
 (paths under the workspace's src/third-party/):

@@ -31,8 +31,7 @@ and a serial port only:
                          56100, points / IMU out from 56300 / 56400)
 
 The browser viewer (viewer/web_view.py, the `web_view_port` parameter) is
-served unless --headless; its panel teleports the robot and drives the
-controller.
+served unless --headless; its panel teleports the robot and drives nothing.
 """
 
 from __future__ import annotations
@@ -48,9 +47,6 @@ import sys
 # calls come faster than the workers' spin timeout, so three of them never
 # slept: 350 % CPU for a headless sim, 47 % with one thread (2026-10-24).
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-
-DEFAULT_PROFILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               "config", "params", "sim_params.yaml")
 
 
 def main(argv=None) -> int:
@@ -91,15 +87,6 @@ def _viewer(a, sim, spawn, web_port: int, log):
     return teleport, factory
 
 
-def settings(a) -> dict:
-    """PARAM_DEFAULTS, sim_params.yaml, the profiles, then -p."""
-    from syncai_sim.config import PARAM_DEFAULTS, apply_overrides, load_profile
-    params = dict(PARAM_DEFAULTS)
-    for path in [DEFAULT_PROFILE, *a.profile]:
-        params.update(load_profile(path))
-    return apply_overrides(params, a.overrides)
-
-
 def _livox_link(ini, params):
     """The sim as the robot's lidar (sensor/livox_link.py), or None. Its IP
     and model are the INI's [sensor.lidar], the ones the driver is
@@ -121,24 +108,17 @@ def _livox_link(ini, params):
                                      imu_hz=params["livox_imu_hz"]), log=print)
 
 
-def _spawn_pose(ini, params) -> tuple[float, float, float, float]:
-    if params.get("use_ini_initial_pose", True) and ini.initial_pose is not None:
-        return tuple(ini.initial_pose)
-    s = params.get("spawn", [0.0, 0.0, 0.0, 0.0])
-    return float(s[0]), float(s[1]), float(s[2]), float(s[3])
-
-
 def run(ini, a) -> int:
-    """The physics loop at wall-clock pace: the UDP links polled and ticked,
-    the lidar scanned at its rate, the viewer synced at its own."""
+    """The physics loop at wall-clock pace: the links polled and ticked, the
+    lidar scanned at its rate, the viewer synced at its own."""
     import time
-    from syncai_sim.config import build_sim_config
+    from syncai_sim.config import build_sim_config, settings, spawn_pose
     from syncai_sim.envs.pacing import Pacer
     from syncai_sim.envs.simulator import Simulator
-    params = settings(a)
+    params = settings(a.profile, a.overrides)
     cfg = build_sim_config(ini, params)
     sim = Simulator(cfg)
-    spawn = _spawn_pose(ini, params)
+    spawn = spawn_pose(ini, params)
     sim.spawn(*spawn[:2], spawn[3], spawn[2])
     livox = _livox_link(ini, params)
     teleport, factory = _viewer(a, sim, spawn, params["web_view_port"], print)
@@ -146,8 +126,7 @@ def run(ini, a) -> int:
     dt = sim.model.opt.timestep
     t_start = time.perf_counter()
     # A late loop catches up in short bursts and drops what one cannot repay
-    # (envs/pacing.py says why; a burst is 8 ms: locomotion/hardware_link.py
-    # says why).
+    # (envs/pacing.py; why a burst is 8 ms: locomotion/hardware_link.py).
     pacer = Pacer(dt, cfg.max_catch_up_s, t_start)
     next_scan = 0.0
     next_view = 0.0

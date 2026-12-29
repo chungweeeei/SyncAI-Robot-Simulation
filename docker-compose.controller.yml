@@ -31,8 +31,8 @@ services:
       G2_SKIP_HOMING: "1"
       # Where the nav stack's driver_manager is (driver_manager_params.yaml:
       # commands to 192.168.1.120:50051, telemetry bound on
-      # 192.168.1.103:50010). Every address is bound so that the viewer
-      # panel's 127.0.0.1:50051 arrives too. Both 192.168.1.x addresses must
+      # 192.168.1.103:50010). Every address is bound so that the bench's
+      # 127.0.0.1:50051 arrives too. Both 192.168.1.x addresses must
       # exist on the host (on a Mac: on the Docker VM's loopback).
       G2_ROS_CMD_BIND: "${G2_ROS_CMD_BIND:-0.0.0.0:50051}"
       G2_ROS_TELEMETRY_TARGET: "${G2_ROS_TELEMETRY_TARGET:-192.168.1.103:50010}"

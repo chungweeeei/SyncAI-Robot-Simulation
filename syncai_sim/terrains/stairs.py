@@ -1,8 +1,7 @@
 """The fitted flights as fixed boxes: one solid step per tread, where the feet meet them.
 
-surface_heights.py fits every flight the mapping track climbed (or a stair walk
-crosses) as a staircase
-of equal risers on equal treads, but terrain_patch.py builds the feet's ground
+surface_heights.py fits every flight the mapping track climbed (or a stair
+walk crosses) as a staircase of equal risers on equal treads, but terrain_patch.py builds the feet's ground
 from 0.1 m voxel boxes, each with the fitted height at its column's centre.
 That keeps the risers (0.163-0.174 m on dp) and rounds every riser's position
 to the column grid: the treads come out 0.20 or 0.30 m deep, in a pattern
@@ -50,13 +49,13 @@ posture check (scratch harness, 2 of 20 climbs, 2026-11-09). So the top slab
 runs on over the columns past it while one of them is a pit under the top
 and none rises over it (the landing, or a wall), at most `RUNOUT_MAX`.
 
-The lidar, the planner and the kinematic base still read the voxels
-(CLAUDE.md, rule 2): these boxes are what the feet touch, nothing else.
+The lidar and the planner still read the voxels (CLAUDE.md, rule 2): these boxes are what the feet touch, nothing else.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
@@ -78,21 +77,31 @@ class StairBoxes:
     widths: list[tuple[float, float]]  # per flight kept, metres either side of its line
 
 
+def _column(occ: np.ndarray, origin: np.ndarray, res: float, f, u: float, c: float
+            ) -> np.ndarray | None:
+    """The voxel column at `u` along the flight and `c` across it; None off the grid."""
+    p = [0.0, 0.0]
+    p[f.axis], p[1 - f.axis] = f.sign * u, c
+    ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
+    return occ[ix, iy] if 0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1] else None
+
+
+def _z_index(occ: np.ndarray, origin: np.ndarray, res: float, z: float) -> int:
+    return int(np.clip(np.floor((z - origin[2]) / res), 0, occ.shape[2]))
+
+
 def _column_ok(occ: np.ndarray, origin: np.ndarray, res: float, f, c: float) -> bool:
     """The column at `c` across the flight looks like the flight at most of its treads
     (on a stair walk's flight, an unseen tread counts: module docstring)."""
-    unseen_ok = getattr(f, "walk", -1) >= 0
+    unseen_ok = f.walk >= 0
+    z = partial(_z_index, occ, origin, res)
     hits = 0
     for k in range(f.n - 1):
         u = f.u0 + (k + 0.5) * f.tread
         h = f.bottom + f.riser * (k + 1)
-        p = [0.0, 0.0]
-        p[f.axis], p[1 - f.axis] = f.sign * u, c
-        ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
-        if not (0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1]):
+        col = _column(occ, origin, res, f, u, c)
+        if col is None:
             continue
-        col = occ[ix, iy]
-        z = lambda v: int(np.clip(np.floor((v - origin[2]) / res), 0, occ.shape[2]))  # noqa: E731
         step = col[z(h - STEP_BELOW):z(h) + 1].any()
         clear = not col[z(h + CLEAR_LOW):z(h + CLEAR_HIGH) + 1].any()
         hits += bool((step or unseen_ok) and clear)
@@ -107,18 +116,15 @@ def _top_runout(occ: np.ndarray, origin: np.ndarray, res: float, f, lo: float, h
     RUNOUT_DEPTH) and none steps up over it (a voxel up to CLEAR_LOW over the
     top), at most RUNOUT_MAX. Higher up is a handrail or a wall, not the floor:
     the rail of dp's west well stands 0.7 m over the second flight's top."""
-    z = lambda v: int(np.clip(np.floor((v - origin[2]) / res), 0, occ.shape[2]))  # noqa: E731
+    z = partial(_z_index, occ, origin, res)
     ext = 0.0
     while ext + res <= RUNOUT_MAX + 1e-9:
         u = u_end + ext + 0.5 * res
         pit = False
         for c in np.arange(lo + 0.5 * res, hi, res):
-            p = [0.0, 0.0]
-            p[f.axis], p[1 - f.axis] = f.sign * u, c
-            ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
-            if not (0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1]):
+            col = _column(occ, origin, res, f, u, c)
+            if col is None:
                 continue
-            col = occ[ix, iy]
             if col[z(top + RUNOUT_LIP):z(top + CLEAR_LOW) + 1].any():
                 return ext  # a step up: the landing, the flight has ended
             below = np.nonzero(col[z(top - RUNOUT_DEPTH):z(top + RUNOUT_LIP)])[0]

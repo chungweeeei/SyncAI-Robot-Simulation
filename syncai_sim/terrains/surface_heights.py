@@ -2,8 +2,7 @@
 
 The feet stand on terrain_patch.py's boxes, one per voxel, and a voxel's top is
 the real surface rounded UP to the 0.1 m grid. On a floor that is not level in
-the map that rounding is not harmless: dp is tilted ~0.5 deg (docs/findings.md,
-finding 3), so every ~13 m the floor crosses a voxel boundary, and along that
+the map that rounding is not harmless: dp is tilted ~0.5 deg, so every ~13 m the floor crosses a voxel boundary, and along that
 line the lidar's noise puts neighbouring columns on either side of it — a strip
 of random 0.1 m blocks and pits. PPO tripped on one at (5.8, 25.9) under a
 navigation goal, and walking across it from four directions at the speed the
@@ -146,12 +145,12 @@ the middle stair's flight 2 (2.95 m) that is 16 risers of 0.184 where the
 points show 17 of 0.174 over 4.8 m, and 16 treads of 0.31 ended the flight
 0.38 m short of the 2F edge, leaving an 8 cm hump before the first riser
 down that HimLoco stalled on backwards (2026-11-09: 0.12 m down in 10 s and
-1 fall in 5 runs of gait_bench, against 1.16 m and none on the free fit). It is used whatever its residual -- the tape measure is
+1 fall in 5 runs, against 1.16 m and none on the free fit). It is used whatever its residual -- the tape measure is
 the truth here, the points are not -- and the log names it with the free
 fit's numbers beside it. A flight in no box is fitted as before.
 
-All of this moves where the feet touch, nothing else: the lidar, the planner
-and the kinematic base still read the voxels (CLAUDE.md, rule 2).
+All of this moves where the feet touch, nothing else: the lidar and the
+planner still read the voxels (CLAUDE.md, rule 2).
 
 Cached as cache/<map>/surface_heights.npz (dp: built in a few seconds).
 """
@@ -163,8 +162,10 @@ import os
 
 import numpy as np
 
-from syncai_sim.visuals.pcd import read_pcd
 from syncai_sim.world.build import World, read_track
+from syncai_sim.world.files import map_name, read_map_yaml, save_npz, stamp
+from syncai_sim.world.pcd import read_pcd
+from syncai_sim.world.voxel_grid import linear, table_lookup
 from syncai_sim import REPO_DIR
 
 # 2: smoothed; 3: every surface voxel, one point is enough; 4: the wide pass; 5: seams;
@@ -220,7 +221,7 @@ WALKS_DIR = os.path.join(REPO_DIR, "config", "stair_walks")
 # Ramps (smooth_ramps): the box mean's half width in columns. 0.7 m spreads a
 # 9 cm lip over seven columns (1.3 cm each) and is under half of dp's hump.
 RAMP_RADIUS = 3
-RAMPS_DIR = os.path.join(os.path.dirname(WALKS_DIR), "ramps")
+RAMPS_DIR = os.path.join(REPO_DIR, "config", "ramps")
 
 
 class SurfaceHeights:
@@ -232,23 +233,11 @@ class SurfaceHeights:
         self.flights: list[FlightFit] = flights or []  # fit_track_flights' fits
 
     def linear(self, idx: np.ndarray) -> np.ndarray:
-        nx, ny, nz = self.shape
-        return (idx[..., 0] * ny + idx[..., 1]) * nz + idx[..., 2]
+        return linear(idx, self.shape)
 
     def lookup(self, idx: np.ndarray) -> np.ndarray:
         """Real tops (NaN where unknown) for (N, 3) grid indices."""
-        out = np.full(idx.shape[0], np.nan, np.float32)
-        if self.keys.size == 0 or idx.shape[0] == 0:
-            return out
-        nx, ny, nz = self.shape
-        ok = np.all((idx >= 0) & (idx < np.array(self.shape)), axis=1)
-        lin = self.linear(idx[ok])
-        pos = np.clip(np.searchsorted(self.keys, lin), 0, self.keys.size - 1)
-        hit = self.keys[pos] == lin
-        vals = np.full(lin.shape[0], np.nan, np.float32)
-        vals[hit] = self.tops[pos[hit]]
-        out[ok] = vals
-        return out
+        return table_lookup(self.keys, self.tops, self.linear(idx))
 
 
 def smooth(raw: SurfaceHeights, targets: np.ndarray, origin_z: float, res: float,
@@ -681,14 +670,8 @@ def fit_track_flights(sh: SurfaceHeights, occ: np.ndarray, origin: np.ndarray, r
 def read_stair_walks(path: str) -> list[tuple[str, np.ndarray]]:
     """(name, (K, 3) keyframes as poses.txt's: IMU z = ground + LIDAR_HEIGHT)
     per stair in a stair-walks file (module docstring); [] without one."""
-    if not os.path.isfile(path):
-        return []
-    import yaml
-
-    with open(path) as f:
-        spec = yaml.safe_load(f) or {}
     out = []
-    for w in spec.get("walks", []):
+    for w in read_map_yaml(path).get("walks", []):
         p = np.asarray(w["points"], np.float64).reshape(-1, 3)
         seg = np.hypot(*np.diff(p[:, :2], axis=0).T)
         s = np.concatenate([[0.0], np.cumsum(seg)])
@@ -702,27 +685,15 @@ def read_stair_walks(path: str) -> list[tuple[str, np.ndarray]]:
 def read_stair_shapes(path: str) -> list[tuple[str, tuple[float, ...], float, float]]:
     """(name, (x0, x1, y0, y1), tread, riser) per stair in a stair-shapes file
     (module docstring, "Measured stairs"); [] without one."""
-    if not os.path.isfile(path):
-        return []
-    import yaml
-
-    with open(path) as f:
-        spec = yaml.safe_load(f) or {}
     return [(str(s["name"]), tuple(float(v) for v in s["box"]), float(s["tread"]), float(s["riser"]))
-            for s in spec.get("stairs", [])]
+            for s in read_map_yaml(path).get("stairs", [])]
 
 
 def read_ramps(path: str) -> list[tuple[str, tuple[float, ...]]]:
     """(name, (x0, x1, y0, y1, z0, z1)) per ramp in a ramps file (module
     docstring); [] without one."""
-    if not os.path.isfile(path):
-        return []
-    import yaml
-
-    with open(path) as f:
-        spec = yaml.safe_load(f) or {}
     return [(str(r["name"]), tuple(float(v) for v in list(r["box"]) + list(r["band"])))
-            for r in spec.get("ramps", [])]
+            for r in read_map_yaml(path).get("ramps", [])]
 
 
 def smooth_ramps(sh: SurfaceHeights, origin: np.ndarray, res: float,
@@ -764,17 +735,14 @@ def load_or_build(map_dir: str, cache_dir: str, world: World, log=print,
     if not os.path.isfile(pcd_path):
         log(f"[surface] {pcd_path} not found; the feet stand on voxel tops")
         return None
-    st = os.stat(pcd_path)
     poses = os.path.join(map_dir, "poses.txt")
-    pst = os.stat(poses) if os.path.isfile(poses) else None
-    walks_path = os.path.join(walks_dir, os.path.basename(os.path.normpath(map_dir)) + ".yaml")
+    walks_path, ramps_path, shapes_path = (os.path.join(d, map_name(map_dir) + ".yaml")
+                                           for d in (walks_dir, ramps_dir, shapes_dir))
     walks = read_stair_walks(walks_path)
-    ramps_path = os.path.join(ramps_dir, os.path.basename(os.path.normpath(map_dir)) + ".yaml")
     ramps = read_ramps(ramps_path)
-    shapes_path = os.path.join(shapes_dir, os.path.basename(os.path.normpath(map_dir)) + ".yaml")
     shapes = read_stair_shapes(shapes_path)
-    key = json.dumps({"shapes": shapes, "format": FORMAT, "pcd": [st.st_size, int(st.st_mtime)],
-                      "poses": [pst.st_size, int(pst.st_mtime)] if pst else None,
+    key = json.dumps({"shapes": shapes, "format": FORMAT, "pcd": stamp(pcd_path),
+                      "poses": stamp(poses) if os.path.isfile(poses) else None,
                       "walks": [[n, np.round(kf, 4).tolist()] for n, kf in walks],
                       "ramps": ramps,
                       "world": world.stats.cache_key, "world_options": world.stats.options},
@@ -817,11 +785,8 @@ def load_or_build(map_dir: str, cache_dir: str, world: World, log=print,
             f"risers at {'xy'[f.axis]} {rs[0]:.2f} .. {rs[-1]:.2f}")
     for s in skipped:
         log(f"[surface] flight at {s}; left as measured")
-    os.makedirs(cache_dir, exist_ok=True)
-    tmp = path + ".tmp.npz"
     sh.flights = fits
-    np.savez(tmp, key=key, shape=np.array(sh.shape), keys=sh.keys, tops=sh.tops,
+    save_npz(path, key=key, shape=np.array(sh.shape), keys=sh.keys, tops=sh.tops,
              flights=np.array([f.row() for f in fits], np.float64).reshape(-1, 16))
-    os.replace(tmp, path)
     log(f"[surface] {sh.keys.size} surface voxels with a measured top (median of map.pcd)")
     return sh

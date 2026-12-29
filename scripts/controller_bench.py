@@ -5,15 +5,14 @@
     # state with a PD to the default pose): 0 falls, ~5000 states in 5 s
     python3 scripts/controller_bench.py --fake-controller --seconds 5
 
-    # a controller process on the link (its --backend sim): stand, enter its MPC,
-    # walk at 0.5 m/s, reading its MODE_STATE from the telemetry it sends
+    # a controller process with g2-device-control's ASCII port: stand, enter its
+    # MPC, walk at 0.5 m/s, reading its MODE_STATE from the telemetry it sends
     python3 scripts/controller_bench.py \\
         --send "MODE Z" --send "MODE M" --gap 3 --axes 0.5 0 0 --seconds 15 --listen
 
-The sim is built as `python3 -m syncai_sim` builds it (the defaults, any
---profile, -p),
-spawned at the INI's pose or --pose, and stepped at wall-clock pace with no
-viewer. Lines given with --send go to the controller's command port in order,
+The sim is built as `python3 -m syncai_sim` builds it (sim_params.yaml, any
+--profile, -p), spawned at the INI's pose or --pose, and stepped at wall-clock
+pace with no viewer. Lines given with --send go to the controller's command port in order,
 --gap seconds apart (MODE Z, then MODE M or MODE C; RESET_SAFETY after a fall);
 --axes is sent at 10 Hz for the rest of the run, which keeps a controller's
 AXES watchdog fed. --listen binds the controller's telemetry port (50010) and
@@ -42,8 +41,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import numpy as np  # noqa: E402
 
-from syncai_sim.config import (PARAM_DEFAULTS, apply_overrides, build_sim_config,  # noqa: E402
-                               load_profile, read_ini)
+from syncai_sim.config import build_sim_config, read_ini, settings, spawn_pose  # noqa: E402
 
 STATE_NAMES = {v: k for k, v in {"STAND": 0, "LOCOMOTION": 1, "LIE_DOWN": 2, "DAMPING": 3,
                                  "ESTOP": 4, "MPC": 5, "UNKNOWN": 8}.items()}
@@ -93,7 +91,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ini", default=None, help="the instance INI (default config/system.ini)")
     ap.add_argument("--map", default=None, help="map/<name> directory (default: the INI's)")
     ap.add_argument("--profile", action="append", default=[], metavar="PARAMS.yaml",
-                    help="a params YAML over the defaults (repeatable, in order)")
+                    help="a params YAML applied after sim_params.yaml (repeatable, in order)")
     ap.add_argument("-p", dest="overrides", action="append", default=[], metavar="key:=value")
     ap.add_argument("--pose", type=float, nargs=4, metavar=("X", "Y", "Z", "YAW_DEG"),
                     help="where to spawn (default: the INI's initial_pose)")
@@ -116,11 +114,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=None, help="jsonl (default log/bench/<name>.jsonl)")
     a = ap.parse_args(argv)
 
-    params = dict(PARAM_DEFAULTS)
-    params["points_per_scan"] = 100  # no scans here; a small model is a quick start
-    for path in a.profile:
-        params.update(load_profile(path))
-    apply_overrides(params, a.overrides)
+    params = settings(a.profile, a.overrides)
     if a.map:
         params["map_dir"] = a.map
     ini = read_ini(a.ini)
@@ -131,12 +125,8 @@ def main(argv=None) -> int:
     sim = Simulator(cfg, log=print)
     if a.pose:
         pose = (a.pose[0], a.pose[1], a.pose[2], math.radians(a.pose[3]))
-    elif params.get("use_ini_initial_pose", True) and ini.initial_pose is not None:
-        x, y, z, yaw = ini.initial_pose
-        pose = (x, y, z, yaw)
     else:
-        s = params["spawn"]
-        pose = (float(s[0]), float(s[1]), float(s[2]), float(s[3]))
+        pose = spawn_pose(ini, params)
     sim.spawn(pose[0], pose[1], pose[3], pose[2])
 
     ctrl = None
@@ -180,7 +170,7 @@ def main(argv=None) -> int:
                     print(f"[bench] t={t:6.2f} -> {line}")
                     next_send = t + a.gap
                 if a.axes is not None and t >= next_axes:
-                    sim.set_cmd(*a.axes)  # forwarded as AXES to the controller
+                    sim.driver.send_axes(*a.axes)
                     next_axes = t + 0.1
                 sim.step()
                 if telemetry is not None:

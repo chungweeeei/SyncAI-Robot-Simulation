@@ -5,7 +5,7 @@
         --out config/lidar/mid360_pattern.npz
 
 Reads livox_ros_driver2 CustomMsg frames out of the rosbag2 sqlite files
-(syncai_sim/livox_bag.py: no ROS needed), keeps the samples that returned,
+(syncai_sim/sensor/livox_bag.py: no ROS needed), keeps the samples that returned,
 fills short no-return gaps along each laser's sweep, and writes the bank of
 directions with their firing times that lidar.py fires frame by frame
 (`lidar_pattern: mid360`). config/lidar/README.md records which recording the
@@ -44,7 +44,6 @@ def main(argv=None) -> int:
         return 1
     pattern = build_pattern(frames, max_gap=a.max_gap, source=os.path.basename(
         os.path.normpath(a.bag)), start_frame=a.start)
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     save_pattern(a.out, pattern)
     meta = json.loads(pattern["meta"])
     n = pattern["az"].shape[0]

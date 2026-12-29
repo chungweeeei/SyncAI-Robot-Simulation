@@ -25,7 +25,7 @@ ground with no load still counts.
 Two IMUs, as on the robot: `base_gyro` / `base_acc` sit on `base_link`
 (entity/robot.py adds the site; the robot's body IMU is in the trunk) and
 are what this record reads; `imu_gyro` / `imu_acc` on `lidar_top_imu` are the
-lidar's own, in the model for whoever wants them. The lidar's sits ~0.4 m
+lidar's own (Simulator.lidar_imu). The lidar's sits ~0.4 m
 up, so its accelerometer sees the lever arm's omega x (omega x r) that a
 controller's filter must not.
 
@@ -74,8 +74,6 @@ class Sensors:
         for name, s in SLICES.items():
             setattr(self, name, self.f[s])  # views: read() writes the record in place
         self.t = 0.0
-        self.quat_wxyz = np.zeros(4)
-        self.base_angvel = np.zeros(3)  # body frame, the free joint's rotational qvel
         self._gyro = sensor_adr(model, "base_gyro")
         self._acc = sensor_adr(model, "base_acc")
         self._vadr = int(model.jnt_dofadr[model.body_jntadr[info.base_body]])
@@ -101,7 +99,6 @@ class Sensors:
         d = self.data
         self.t = float(t)
         q = d.xquat[self.base_body]
-        self.quat_wxyz[:] = q
         self.rpy[:] = rpy_of_quat(float(q[0]), float(q[1]), float(q[2]), float(q[3]))
         self.acc[:] = d.sensordata[self._acc:self._acc + 3]
         self.gyro[:] = d.sensordata[self._gyro:self._gyro + 3]
@@ -110,7 +107,6 @@ class Sensors:
         self.tau[:] = self.motors.tau()
         self.base_pos[:] = d.xpos[self.base_body]
         self.base_linvel[:] = d.qvel[self._vadr:self._vadr + 3]
-        self.base_angvel[:] = d.qvel[self._vadr + 3:self._vadr + 6]
         self.contact[:] = 0.0
         n = d.ncon
         if n:

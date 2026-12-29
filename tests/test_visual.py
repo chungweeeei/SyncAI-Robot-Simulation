@@ -3,7 +3,7 @@ import pytest
 
 from syncai_sim.visuals import visual
 from syncai_sim.visuals.map_cloud import thin
-from syncai_sim.visuals.pcd import read_pcd
+from syncai_sim.world.pcd import read_pcd
 
 
 def test_ramp_ends():

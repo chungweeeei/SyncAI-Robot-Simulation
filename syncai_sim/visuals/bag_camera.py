@@ -1,13 +1,6 @@
-"""The camera's side of a rosbag2 file, read by hand like livox_bag.py reads
-the lidar's: the images, the camera's intrinsics and the static transforms
-that place it on the robot. No ROS on the path, so voxel_colour.py's build
-runs on the Mac as well as in the container.
-
-Three message types, all flat enough for a small CDR cursor (XCDR1, little
-endian: a 4-byte encapsulation header, then every primitive aligned to its
-own size counted from the end of that header; a string is its uint32 length
-including the NUL, then the bytes; a sequence its uint32 count, then the
-elements):
+"""The camera's side of a mapping run's bag (sensor/bag.py reads the file): the
+images, the camera's intrinsics and the static transforms that place it on
+the robot. Three message types:
 
     sensor_msgs/CompressedImage      std_msgs/Header header; string format; uint8[] data
     sensor_msgs/CameraInfo           header; uint32 height, width; string distortion_model;
@@ -26,68 +19,15 @@ body frame, t_il).
 
 from __future__ import annotations
 
-import sqlite3
-import struct
 from dataclasses import dataclass
 
 import numpy as np
 
-from syncai_sim.sensor.livox_bag import bag_files
+from syncai_sim.sensor.bag import CdrReader, iter_messages
 
 IMAGE_TOPIC = "/robot01/image_raw/compressed"
 CAMERA_INFO_TOPIC = "/robot01/camera_info"
 TF_STATIC_TOPIC = "/tf_static"
-
-
-class CdrReader:
-    """A cursor over one CDR-serialised message."""
-
-    def __init__(self, blob: bytes):
-        self.b = bytes(blob)
-        self.off = 4  # past the encapsulation header; alignment counts from here
-
-    def _align(self, n: int) -> None:
-        self.off += (-(self.off - 4)) % n
-
-    def _unpack(self, fmt: str, size: int):
-        self._align(size)
-        v = struct.unpack_from("<" + fmt, self.b, self.off)[0]
-        self.off += size
-        return v
-
-    def u8(self) -> int:
-        return self._unpack("B", 1)
-
-    def u32(self) -> int:
-        return self._unpack("I", 4)
-
-    def i32(self) -> int:
-        return self._unpack("i", 4)
-
-    def f64(self) -> float:
-        return self._unpack("d", 8)
-
-    def f64s(self, n: int) -> np.ndarray:
-        self._align(8)
-        v = np.frombuffer(self.b, dtype="<f8", count=n, offset=self.off)
-        self.off += 8 * n
-        return v.astype(np.float64)
-
-    def string(self) -> str:
-        n = self.u32()
-        s = self.b[self.off:self.off + max(n - 1, 0)].decode()
-        self.off += n
-        return s
-
-    def raw(self, n: int) -> bytes:
-        v = self.b[self.off:self.off + n]
-        self.off += n
-        return v
-
-    def header(self) -> tuple[float, str]:
-        """std_msgs/Header -> (stamp in seconds, frame_id)."""
-        sec, nsec = self.i32(), self.u32()
-        return sec + nsec * 1e-9, self.string()
 
 
 @dataclass
@@ -146,21 +86,6 @@ def parse_tf_message(blob: bytes) -> list[StaticTransform]:
     return out
 
 
-def iter_messages(bag: str, topic: str):
-    """Yield (bag timestamp ns, blob) of `topic` in time order over the bag's files."""
-    for path in bag_files(bag):
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            row = con.execute("SELECT id FROM topics WHERE name = ?", (topic,)).fetchone()
-            if row is None:
-                continue
-            cur = con.execute("SELECT timestamp, data FROM messages WHERE topic_id = ? "
-                              "ORDER BY timestamp", (row[0],))
-            yield from cur
-        finally:
-            con.close()
-
-
 def iter_images(bag: str, topic: str = IMAGE_TOPIC, every: int = 1):
     """Yield every `every`-th ImageFrame of `topic`, in time order."""
     for k, (_, blob) in enumerate(iter_messages(bag, topic)):
@@ -192,15 +117,20 @@ def find_transform(transforms: list[StaticTransform], parent: str, child: str) -
     raise ValueError(f"no static transform {parent} -> {child} in the bag")
 
 
+def rotation_matrices(q: np.ndarray) -> np.ndarray:
+    """(N, 3, 3) of quaternions (N, 4) w x y z, normalised here: each takes a
+    vector in the child's axes to the parent's."""
+    w, x, y, z = (q / np.linalg.norm(q, axis=1, keepdims=True)).T
+    return np.stack([
+        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], axis=-1),
+        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], axis=-1),
+        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], axis=-1),
+    ], axis=1)
+
+
 def rotation_matrix(q: np.ndarray) -> np.ndarray:
-    """(3, 3) of a unit quaternion (w x y z): the rotation that takes a vector
-    in the child's axes to the parent's."""
-    w, x, y, z = (float(v) for v in q / np.linalg.norm(q))
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-    ])
+    """(3, 3) of one quaternion (w x y z)."""
+    return rotation_matrices(q[None])[0]
 
 
 def decode_image(frame: ImageFrame) -> np.ndarray:

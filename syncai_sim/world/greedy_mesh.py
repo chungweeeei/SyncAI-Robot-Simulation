@@ -17,7 +17,7 @@ count (the test checks that). It is not the minimal box cover (that problem is
 NP-hard, and a different axis order gives a different count), but it is fully
 vectorised in numpy and takes a second or two for a site.
 
-Everything here is in integer voxel indices; `world.py` turns the result into
+Everything here is in integer voxel indices; `build.py` turns the result into
 metres with the tree's resolution.
 """
 

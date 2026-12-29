@@ -8,9 +8,7 @@ its legs and, every step, reads `BaseState` back from it (status, the
 viewer's storey). Nothing here moves the body: the controller does, through
 the joints.
 
-Plain Python over a `Ground` protocol. Until 2026-11-13 this was the
-kinematic base (locomotion/kinematics.py), which also integrated cmd_vel
-under a step rule; only the placement outlived it.
+Plain Python over a `Ground` protocol, so that the tests need no map.
 """
 
 from __future__ import annotations
@@ -44,10 +42,6 @@ class BaseState:
     z_ground: float = 0.0
     pitch: float = 0.0
     collisions: int = 0  # the trunk touching the site (Simulator._read_state)
-
-    @property
-    def xyz(self) -> tuple[float, float, float]:
-        return self.x, self.y, self.z_ground
 
 
 def place(state: BaseState, ground: Ground, cfg: PlacementConfig, x: float, y: float,

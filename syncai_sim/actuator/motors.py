@@ -12,8 +12,7 @@ motor model's limits (entity/robot.py: the URDF's effort, or the J60's
 torque-speed envelope). Not a MuJoCo position actuator: its force is
 gain * ctrl + bias . (1, q, dq), which can say kp (q_des - q) - kd dq and
 nothing else, and an MPC's whole-body controller sends kp 0, kd 3 and the
-torque as tau_ff (the position actuator was a knob for the in-process
-policies until 2026-11-13).
+torque as tau_ff.
 
 Two knobs model the link from the controller to the drivers, off by default:
 `cmd_delay_s` holds every command back that long, `torque_bw_hz` filters the

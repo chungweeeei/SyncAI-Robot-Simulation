@@ -23,8 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from syncai_sim.world.voxel_grid import VoxelGrid
 from syncai_sim.world.build import World
+from syncai_sim.world.files import save_npz, stamp
+from syncai_sim.world.pcd import read_pcd
+from syncai_sim.world.voxel_grid import VoxelGrid, linear, median_per_key, table_lookup
 
 FORMAT = 1
 NEIGHBOURS = np.array([[dx, dy, dz] for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
@@ -38,45 +40,20 @@ class VoxelIntensity:
     lo: np.ndarray  # (3,) int64, the grid's lowest absolute voxel index (VoxelGrid.lo)
     shape: tuple[int, int, int]
 
-    def _linear(self, idx: np.ndarray) -> np.ndarray:
-        local = np.asarray(idx, dtype=np.int64) - self.lo[None, :]
-        nx, ny, nz = self.shape
-        inside = np.all((local >= 0) & (local < np.array([nx, ny, nz])[None, :]), axis=1)
-        lin = (local[:, 0] * ny + local[:, 1]) * nz + local[:, 2]
-        return np.where(inside, lin, -1)
-
     def lookup(self, idx: np.ndarray) -> np.ndarray:
         """(N,) intensity of absolute voxel indices (N, 3); NaN where unknown."""
-        lin = self._linear(idx)
-        pos = np.searchsorted(self.keys, lin)
-        pos = np.minimum(pos, max(self.keys.shape[0] - 1, 0))
-        out = np.full(lin.shape[0], np.nan, dtype=np.float32)
-        if self.keys.shape[0] == 0:
-            return out
-        hit = (lin >= 0) & (self.keys[pos] == lin)
-        out[hit] = self.values[pos[hit]]
-        return out
-
-
-def _median_per_key(keys: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    order = np.lexsort((values, keys))
-    k, v = keys[order], values[order]
-    starts = np.flatnonzero(np.concatenate(([True], k[1:] != k[:-1])))
-    counts = np.diff(np.concatenate((starts, [k.shape[0]])))
-    return k[starts], v[starts + counts // 2]
+        return table_lookup(self.keys, self.values, linear(idx - self.lo, self.shape))
 
 
 def build(points: np.ndarray, intensity: np.ndarray, grid: VoxelGrid) -> VoxelIntensity:
     """Per voxel of `grid` (every voxel a point falls in, occupied or not): the
     median intensity of its points; then every occupied voxel without one
     takes the mean of its 26 neighbours that have one."""
-    nx, ny, nz = grid.grid.shape
-    local = np.floor((points.astype(np.float64) - grid.origin_m[None, :]) / grid.res).astype(np.int64)
-    inside = np.all((local >= 0) & (local < np.array([nx, ny, nz])[None, :]), axis=1)
-    local = local[inside]
-    lin = (local[:, 0] * ny + local[:, 1]) * nz + local[:, 2]
-    keys, values = _median_per_key(lin, intensity[inside].astype(np.float32))
-    table = VoxelIntensity(keys, values, grid.lo.astype(np.int64), (nx, ny, nz))
+    shape = grid.grid.shape
+    lin = linear(np.floor((points.astype(np.float64) - grid.origin_m[None, :]) / grid.res), shape)
+    inside = lin >= 0
+    keys, values = median_per_key(lin[inside], intensity[inside].astype(np.float32))
+    table = VoxelIntensity(keys, values, grid.lo.astype(np.int64), shape)
 
     occ = np.argwhere(grid.grid).astype(np.int64)  # local indices of occupied voxels
     occ_abs = occ + grid.lo[None, :]
@@ -91,7 +68,7 @@ def build(points: np.ndarray, intensity: np.ndarray, grid: VoxelGrid) -> VoxelIn
             total[ok] += v[ok]
             count[ok] += 1
         filled = count > 0
-        add_lin = table._linear(missing[filled])
+        add_lin = linear(missing[filled] - table.lo, shape)
         keys = np.concatenate([table.keys, add_lin])
         values = np.concatenate([table.values, (total[filled] / count[filled]).astype(np.float32)])
         order = np.argsort(keys, kind="stable")
@@ -100,8 +77,7 @@ def build(points: np.ndarray, intensity: np.ndarray, grid: VoxelGrid) -> VoxelIn
 
 
 def _key(pcd_path: str, world: World) -> str:
-    st = os.stat(pcd_path)
-    return json.dumps({"format": FORMAT, "pcd": [st.st_size, int(st.st_mtime)],
+    return json.dumps({"format": FORMAT, "pcd": stamp(pcd_path),
                        "world": world.stats.cache_key, "world_options": world.stats.options},
                       sort_keys=True)
 
@@ -109,8 +85,6 @@ def _key(pcd_path: str, world: World) -> str:
 def load_or_build(map_dir: str, cache_dir: str, world: World, log=print) -> VoxelIntensity | None:
     """The map's voxel intensities, cached; None without map.pcd (the picture
     is then shaded by height alone)."""
-    from syncai_sim.visuals.pcd import read_pcd
-
     pcd_path = os.path.join(map_dir, "map.pcd")
     if not os.path.isfile(pcd_path):
         log(f"[intensity] {pcd_path} not found; the picture is shaded by height alone")
@@ -128,9 +102,6 @@ def load_or_build(map_dir: str, cache_dir: str, world: World, log=print) -> Voxe
     known = int((~np.isnan(table.lookup(np.argwhere(world.grid.grid) + world.grid.lo[None, :]))).sum())
     log(f"[intensity] {xyz.shape[0]} points -> {table.keys.shape[0]} voxels with a value, "
         f"{known} of {occ} occupied voxels shaded, in {time.perf_counter() - t0:.1f} s")
-    os.makedirs(cache_dir, exist_ok=True)
-    tmp = path + ".tmp.npz"
-    np.savez(tmp, key=key, keys=table.keys, values=table.values, lo=table.lo,
+    save_npz(path, key=key, keys=table.keys, values=table.values, lo=table.lo,
              shape=np.array(table.shape))
-    os.replace(tmp, path)
     return table

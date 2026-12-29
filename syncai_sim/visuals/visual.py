@@ -4,10 +4,8 @@ lidar's intensity, and flat shading.
 The picture is the only consumer (site_tiles.py, web_view.py); nothing here
 touches what the lidar, the feet or the planner see.
 
-* **Flat shading.** The voxel mesh's faces are split by direction
-  (`DIRECTIONS`, six sets) and share vertices only within one direction, so
-  every normal of a tile is the same and a floor is one flat colour rather
-  than the smear per-vertex normals averaged over a floor-wall corner gave.
+* **Flat shading.** A tile's rectangles share no vertices, so no normal is
+  averaged over a floor-wall corner and a floor is one flat colour.
 * **Colour by height.** Floors and treads (faces up) take `PALETTE` by
   absolute height over the site's floor range, so storeys, landings and
   flights read apart; walls take a pale copy of the same ramp; undersides are
@@ -32,9 +30,6 @@ from __future__ import annotations
 
 import numpy as np
 
-# Face directions, the order exposed_face_mesh numbers them: (axis, sign).
-DIRECTIONS = ((0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1))
-UP, DOWN = 4, 5
 KIND_FLOOR, KIND_WALL, KIND_UNDER = 0, 1, 2
 
 # Colour stops on [0, 1] of the height ramp: steel blue low (the ground floor,
@@ -87,10 +82,6 @@ def height_range(floor_z: np.ndarray) -> tuple[float, float]:
     lo = float(np.percentile(floor_z, 1))
     hi = float(np.percentile(floor_z, 99))
     return lo, lo + min(max(hi - lo, MIN_RANGE_M), MAX_RANGE_M)
-
-
-def kind_of(direction: int) -> int:
-    return KIND_FLOOR if direction == UP else KIND_UNDER if direction == DOWN else KIND_WALL
 
 
 def intensity_factor(intensity: np.ndarray) -> np.ndarray:

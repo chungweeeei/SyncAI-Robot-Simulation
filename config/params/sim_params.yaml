@@ -15,18 +15,17 @@
 # planner_server.launch.py derives it; `map_dir` overrides it when set.
 map_dir: ""
 cache_dir: ""         # default: <sim repo>/cache/<map name>
-# Viewer mesh only (world.py): faces higher than this above their column's
-# lowest voxel are not in the picture (dp: every face is 3.5 M triangles,
-# 3 m keeps 2.5 M; what the browser is sent, and what the llvmpipe window
-# of before drew at 181 / 119 ms a frame). The lidar and the collision
-# queries read the full grid regardless. 0 = draw all.
+# The picture only (world/build.py): faces higher than this above their
+# column's lowest voxel are not sent to the browser (dp: every face is 3.5 M
+# triangles, 3 m keeps 2.5 M). The lidar and the collision queries read the
+# full grid regardless. 0 = draw all.
 visual_max_height_above_column_floor_m: 3.0
 plate_min_voxels: 16         # 18 k plates on dp; the floor under a prop is covered at 16, not at 100
-clip_spikes_above_neighbours_m: 0.1   # the mapping robot's own feet and one-return posts (world.py); 0 keeps them
-track_floor_fill_radius_m: 0.30       # put floor under the mapping robot where the map has none (world.py); 0 = off
-track_clear_radius_m: 0.30            # erase what stands where the mapping robot's body was (world.py); 0 = off
-floor_hole_max_cells: 25              # fill enclosed floor holes up to 0.25 m^2 (world.py); 0 = off
-# Floor wherever the planner infers one (world.py): the passes of
+clip_spikes_above_neighbours_m: 0.1   # the mapping robot's own feet and one-return posts (world/build.py); 0 keeps them
+track_floor_fill_radius_m: 0.30       # put floor under the mapping robot where the map has none (world/build.py); 0 = off
+track_clear_radius_m: 0.30            # erase what stands where the mapping robot's body was (world/build.py); 0 = off
+floor_hole_max_cells: 25              # fill enclosed floor holes up to 0.25 m^2 (world/build.py); 0 = off
+# Floor wherever the planner infers one (world/build.py): the passes of
 # syncai_global_planner's SurfaceMapParams::hole_fill_passes. 0 = off.
 planner_hole_fill_passes: 2
 # The site the viewer starts with (its panel switches between them;
@@ -52,15 +51,12 @@ web_view_port: 8080
 use_ini_initial_pose: true
 spawn: [0.0, 0.0, 0.0, 0.0]   # x y z yaw, used when use_ini_initial_pose is false
 
-# --- robot geometry (syncai_global_planner / syncai_controller params) -----
-lidar_height: 0.481          # lidar_top_imu over the ground when standing
-
 # --- lidar (Livox MID360, bringup.yaml publish_freq 10) -------------------
 # mid360: the directions and firing times the robot's own lidar fired, from
 # a recording (config/lidar/mid360_pattern.npz, built by
 # scripts/lidar_pattern.py from the workspace's record/dp; lidar.py), frame
 # after frame, each ray cast from where the lidar was when it fired.
-# random: fresh uniform directions every scan, the sim before 2026-10-26.
+# random: fresh uniform directions every scan.
 lidar_pattern: mid360
 lidar_pattern_file: ""       # "" = config/lidar/mid360_pattern.npz
 points_per_scan: 20000       # random: exactly; mid360: at most (a frame fires ~16 k that return)
@@ -113,8 +109,8 @@ link_watchdog_ms: 100.0
 #   bus); the command port is not read. link_watchdog_ms is then each
 #   motor's CAN timeout at power-up, until SET_CAN_TIMEOUT.
 # udp: the joint commands are the hardware link's command datagram (above):
-#   no CAN interface needed, and no controller speaks it yet (the stand-in
-#   of scripts/controller_bench.py does).
+#   no CAN interface needed; only the stand-in of
+#   scripts/controller_bench.py speaks it.
 joint_link: can
 can_interfaces: [can1, can2, can3, can4]   # HR, FR, FL, HL (the G2.3's verified mapping)
 can_motor_ids: [2, 3, 4]                   # HipX, HipY, Knee on every bus
@@ -130,7 +126,7 @@ can_drop_rate: [0.0, 0.0, 0.0, 0.0]        # fraction of received frames lost (n
 #   there is written instead.
 # none: the body IMU is only in the state datagram above.
 imu_link: serial
-imu_serial_port: ""          # "" = run/syncai_imu of this checkout, which the controller's container mounts (docker-compose.controller.yml)
+imu_serial_port: ""          # "" = run/syncai_imu of this checkout, which the controller's container mounts (docker-compose.syncai-control.yml)
 imu_serial_hz: 200.0         # not known for the robot's unit; 115200 baud carries at most 235 of this frame
 
 # --- the BMS on CAN (syncai_sim/sensor/bms_link.py) -------------------------
@@ -150,15 +146,13 @@ bms_idle_w: 40.0             # drawn with the motors at rest (computer, lidar, d
 # fitted: the flights surface_heights.py fitted are fixed boxes, one per
 # tread at the fitted depth (stairs.py); voxels: the patch's 0.1 m boxes
 # there too, which put every riser on the column grid (treads 0.20 / 0.30 m
-# for dp's 0.22-0.255). voxels is the sim before 2026-10-25, for comparison.
+# for dp's 0.22-0.255); for comparison.
 stairs: fitted
 
 # --- the body's physics ------------------------------------------------------
 # Set the way a controller's own development simulation models the robot,
 # so what it sees here is what it would see there (README, "The body's
-# physics, as knobs", records where each value comes from and what the A/B
-# against the old defaults measured; robot.py cites the lines). The
-# alternative of each is the sim before 2026-10-26.
+# physics, as knobs"; robot.py cites where each value comes from).
 motor_model: j60             # j60: the J60's torque-speed envelope, armature, friction, damping | ideal: URDF effort clamp, armature 0.01
 trunk_inertial: vendor       # vendor: the vendor MJCF's TORSO, 9.368 kg, 2.5x the pitch inertia | urdf: base_link 8.03 kg
 foot_solref: [0.005, 1.0]    # legs / feet / terrain boxes contact, the vendor's (stiffer than MuJoCo's [0.02, 1.0])

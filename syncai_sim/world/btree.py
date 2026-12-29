@@ -35,7 +35,7 @@ and it spans `1 << diff` voxels. Voxel index i covers metres
 [(i - 32768) * res, (i - 32767) * res).
 
 Pure Python walks dp's 8.2 M inner nodes in about a minute; the result is
-cached by `world.py`, so that is paid once per map.
+cached by `build.py`, so that is paid once per map.
 """
 
 from __future__ import annotations

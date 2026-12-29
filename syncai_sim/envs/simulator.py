@@ -1,12 +1,11 @@
 """The simulator proper: world + robot + physics + sensors, in one object.
 
 `__main__.py` drives it at wall-clock pace (and scripts/controller_bench.py
-as fast as it likes); everything the sim tells the outside goes over UDP.
-The sim is the robot's hardware and nothing more: the twelve joints are a
-controller process's — over the hardware link (locomotion/hardware_link.py),
-or as J60 motors on four SocketCAN buses as on the robot (`joint_link: can`,
-locomotion/can_link.py) — and the sim decides no joint command of its own. The controller's RL or MPC
-turns cmd_vel into joint commands; a bench's AXES go to the controller
+does the same with no viewer). The sim is the robot's hardware and nothing
+more: the twelve joints are a controller process's — as J60 motors on four
+SocketCAN buses as on the robot (`joint_link: can`, locomotion/can_link.py), or
+over the hardware link (`udp`, locomotion/hardware_link.py) — and the sim
+decides no joint command of its own. A bench's AXES go to the controller
 (driver/udp_driver.py), not to the body.
 
 One `step()` is one physics tick (`physics_hz`, 1000 by default, the params'
@@ -15,11 +14,6 @@ that came in is applied by the motors, the prop movers are walked, MuJoCo
 steps, and the body's record goes out. A fall is counted, not acted on: the
 controller's own posture check locks it. `scan()` renders one lidar scan
 (`VoxelGrid.cast` for the site, `prop_rays` for the props).
-
-Until 2026-11-13 the sim could also walk itself — the robot's ONNX policies
-in this process (`locomotion: policy`), or a rigid statue carried by rules
-(`kinematic`) — and answer as the gait controller on the ASCII link
-(`driver_link: udp`). Those were the controller's job and moved out with it.
 
 Poses handed out (4x4, metres; MuJoCo's world is the map frame):
 
@@ -51,9 +45,13 @@ from syncai_sim.sensor.proprioception import Sensors, sensor_adr
 from syncai_sim.sensor.prop_rays import ray_aabb, ray_vertical_cylinder
 from syncai_sim.entity.robot import RobotConfig, RobotModel, load_robot
 from syncai_sim.terrains import friction as fr
+from syncai_sim.terrains import stairs as st
+from syncai_sim.terrains import surface_heights
 from syncai_sim.terrains.terrain_patch import TerrainPatch, TerrainPatchConfig
 from syncai_sim.visuals.site_tiles import SITES
+from syncai_sim.visuals.visual import LOOKS
 from syncai_sim.world.build import World, WorldOptions, build_world
+
 
 @dataclass
 class SimConfig:
@@ -63,7 +61,6 @@ class SimConfig:
     world: WorldOptions = field(default_factory=WorldOptions)
     place: PlacementConfig = field(default_factory=PlacementConfig)
     lidar: LidarConfig = field(default_factory=LidarConfig)
-    lidar_height: float = 0.481
     # Every physics step is one state datagram; at 1 kHz a controller's 1 ms
     # loop sees a new timestamp each tick (500 works too: it reads each state
     # twice). config.PARAM_DEFAULTS has the same.
@@ -132,7 +129,6 @@ class RawScan:
 
     points: np.ndarray  # (N, 3) float32, metres, lidar_top
     t: np.ndarray  # (N,) float64, sim seconds each ray was fired, ascending
-    end: float  # sim time at the scan's end
 
 
 @dataclass
@@ -148,23 +144,6 @@ class Mover:
     z: float = 0.0
 
 
-
-def pose_matrix(pos, R) -> np.ndarray:
-    T = np.eye(4)
-    T[:3, :3] = R
-    T[:3, 3] = pos
-    return T
-
-
-def yaw_pitch_quat(yaw: float, pitch: float) -> np.ndarray:
-    """wxyz quaternion for a yaw about z then a pitch about the body y."""
-    qy = np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
-    qp = np.array([math.cos(pitch / 2), 0.0, math.sin(pitch / 2), 0.0])
-    out = np.empty(4)
-    mujoco.mju_mulQuat(out, qy, qp)
-    return out
-
-
 class Simulator:
     def __init__(self, cfg: SimConfig, log=print):
         self.cfg = cfg
@@ -173,26 +152,24 @@ class Simulator:
         self.world: World = build_world(cfg.map_dir, cfg.cache_dir, cfg.world, log=log)
         cache_root = os.path.dirname(os.path.abspath(cfg.cache_dir))
         self.robot: RobotModel = load_robot(RobotConfig(
-            urdf_path=cfg.urdf_path, lidar_height=cfg.lidar_height,
+            urdf_path=cfg.urdf_path,
             mesh_cache_dir=os.path.join(cache_root, "robot"),
             motor_model=cfg.motor_model, trunk_inertial=cfg.trunk_inertial,
             foot_solref=tuple(float(v) for v in cfg.foot_solref),
             foot_friction=tuple(float(v) for v in cfg.foot_friction)), log=log)
         if cfg.visual_mesh not in SITES:
             raise ValueError(f"visual_mesh {cfg.visual_mesh!r}: " + " | ".join(SITES))
-        if cfg.visual_look not in ("ramp", "photo"):
-            raise ValueError(f"visual_look {cfg.visual_look!r}: ramp | photo")
+        if cfg.visual_look not in LOOKS:
+            raise ValueError(f"visual_look {cfg.visual_look!r}: " + " | ".join(LOOKS))
         capacity = cfg.terrain.capacity
         timestep = 1.0 / cfg.physics_hz
         if cfg.stairs not in ("fitted", "voxels"):
             raise ValueError(f"stairs {cfg.stairs!r}: fitted | voxels")
         # The feet's surface, and the flights it fitted, before the scene,
         # which builds those as fixed boxes (stairs.py).
-        from syncai_sim.terrains.surface_heights import load_or_build as load_surface
-        self.surface = load_surface(cfg.map_dir, cfg.cache_dir, self.world, log=log)
+        self.surface = surface_heights.load_or_build(cfg.map_dir, cfg.cache_dir, self.world, log=log)
         stairs = None
         if cfg.stairs == "fitted" and self.surface is not None and self.surface.flights:
-            from syncai_sim.terrains import stairs as st
             g = self.world.grid
             stairs = st.build(self.surface.flights, g.grid, g.origin_m, g.res, log=log)
         boxes = None if stairs is None else stairs.boxes
@@ -262,8 +239,6 @@ class Simulator:
         self.driver = UdpDriver(host=cfg.controller_command_ip,
                                 command_port=cfg.controller_command_port, log=log)
         self.state = BaseState()
-        self.cmd = np.zeros(3)
-        self.cmd_time = -math.inf
         self.sim_time = 0.0
         self.movers: list[Mover] = []
         self._free_props: dict[str, tuple[int, np.ndarray]] = {}
@@ -311,7 +286,8 @@ class Simulator:
         self.link.reset()
         if self.can is not None:
             self.can.reset()
-        sc.set_base_pose(self.model, self.data, self.info, pos, yaw_pitch_quat(s.yaw, 0.0))
+        sc.set_base_pose(self.model, self.data, self.info, pos,
+                         (math.cos(s.yaw / 2), 0.0, 0.0, math.sin(s.yaw / 2)))
         self._place_terrain(pos)
         mujoco.mj_forward(self.model, self.data)
         self.sensors.read(self.link.time(self.sim_time))  # the joints a motor reports before the first step
@@ -355,13 +331,6 @@ class Simulator:
             m.z = g
         m.pos = np.asarray(xy, float)
         self.data.mocap_pos[m.mocap_id] = (m.pos[0], m.pos[1], m.z + m.half_height)
-
-    # -- commands ----------------------------------------------------------------
-    def set_cmd(self, vx: float, vy: float, wz: float, now: float | None = None) -> None:
-        """cmd_vel from a bench: AXES to the controller, which walks."""
-        self.cmd[:] = (vx, vy, wz)
-        self.cmd_time = time.monotonic() if now is None else now
-        self.driver.send_axes(vx, vy, wz)
 
     def close(self) -> None:
         """The links' and the driver's sockets."""
@@ -429,7 +398,7 @@ class Simulator:
             roll, pitch = self.sensors.roll_pitch()
             self.log(f"[sim] FELL at ({s.x:.2f}, {s.y:.2f}) roll {math.degrees(roll):.0f} "
                      f"pitch {math.degrees(pitch):.0f} deg (the controller locks itself; "
-                     f"teleport, then RESET_SAFETY and MODE Z to stand it up again)")
+                     f"teleport, then stand it up from the controller)")
 
     def _walk_mover(self, m: Mover, dt: float) -> None:
         if m.waypoints.shape[0] < 2:
@@ -450,16 +419,13 @@ class Simulator:
 
     # -- poses -------------------------------------------------------------------
     def T_map_base(self) -> np.ndarray:
-        p, R = sc.body_frame(self.data, self.info.base_body)
-        return pose_matrix(p, R)
+        return sc.body_pose(self.data, self.info.base_body)
 
     def T_map_imu(self) -> np.ndarray:
-        p, R = sc.body_frame(self.data, self.info.imu_body)
-        return pose_matrix(p, R)
+        return sc.body_pose(self.data, self.info.imu_body)
 
     def T_map_lidar(self) -> np.ndarray:
-        p, R = sc.body_frame(self.data, self.info.lidar_body)
-        return pose_matrix(p, R)
+        return sc.body_pose(self.data, self.info.lidar_body)
 
     # -- sensors -----------------------------------------------------------------
     def _record_lidar_pose(self) -> None:
@@ -486,11 +452,11 @@ class Simulator:
                 pts[nearer] = origins[nearer] + dirs_w[nearer] * tp[nearer, None]
                 dist = np.where(nearer, tp, dist)
         dist = np.where(np.isfinite(dist), dist, -1.0)
-        ok, pts_w = self.lidar.returns_masked(dirs_w, dist, pts)
+        ok, pts_w = self.lidar.returns(dirs_w, dist, pts)
         self.last_scan = self.lidar.cloud_xyzi(pts_w, self.T_map_imu())
         raw = np.zeros((t.shape[0], 3), dtype=np.float32)
         raw[ok] = in_firing_frame(poses, t[ok], dt, pts_w)
-        self.last_raw_scan = RawScan(points=raw, t=self.sim_time - k * dt + t, end=self.sim_time)
+        self.last_raw_scan = RawScan(points=raw, t=self.sim_time - k * dt + t)
         return self.last_scan
 
     def lidar_imu(self) -> tuple[np.ndarray, np.ndarray]:
@@ -529,6 +495,4 @@ class Simulator:
             **({"can": self.can.stats()} if self.can is not None else {}),
             **({"imu": self.imu_serial.stats()} if self.imu_serial is not None else {}),
             **({"bms": self.bms.stats()} if self.bms is not None else {}),
-            "cmd_age": round(time.monotonic() - self.cmd_time, 2)
-            if self.cmd_time > -math.inf else None,
         }

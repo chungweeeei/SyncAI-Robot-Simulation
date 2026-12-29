@@ -86,7 +86,6 @@ class TerrainPatch:
         # (R, 6) x0 x1 y0 y1 z0 z1: left out, the fixed stairs stand there (stairs.py)
         self.regions = np.zeros((0, 6)) if regions is None else np.asarray(regions, np.float64)
         self.centre: np.ndarray | None = None
-        self.n_used = 0
         self.truncated = 0  # rebuilds that had more boxes than the pool
 
     def due(self, base_pos: np.ndarray) -> bool:
@@ -150,9 +149,7 @@ class TerrainPatch:
             self.truncated += 1
         centres = centres[np.argsort(d)[:c.capacity]]
         self.centre = np.array([x, y, z])
-        self.n_used = int(centres.shape[0])
         return centres
-
 
     def _tops(self, idx: np.ndarray, voxel_tops: np.ndarray) -> np.ndarray:
         """Measured tops for surface cells; the median of the measured

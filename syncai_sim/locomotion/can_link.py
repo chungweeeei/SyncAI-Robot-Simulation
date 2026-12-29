@@ -29,8 +29,8 @@ and the controller's mapping back is the inverse. `SET_HOME` moves a motor's
 zero to where the joint is now, as on the robot — after which a controller
 that assumes the homed pose reads that joint wrong, as it would there.
 
-So the robot's controller is always run with `G2_SKIP_HOMING=1` on the sim
-(decided 2026-11-14): the motors power up homed, and its start-up homing
+So a controller is always run without homing on the sim (`G2_SKIP_HOMING=1`,
+or `startup_homing = false` in SyncAI-Robot-Control's config): the motors power up homed, and its start-up homing
 cannot find the homed pose here. It drives each joint to its stop and sends
 SET_HOME there; the model's stops are the URDF's limits (HipY -2.671, Knee
 2.792), not the folded leg's (-3.495, 2.745), so with the homing run every
@@ -64,8 +64,7 @@ motor's own bytes: the controller's test pins B3 32 for the 28 A default
 beside it is little-endian. The status word's is the controller's reading of
 it (`d[0] << 8 | d[1]`, compared with 0x0020 for a timeout and anything else
 a hardware fault that disables every motor), with no recorded bytes behind
-it. Until 2026-11-14 both went out little-endian: the controller printed a
-7.9 A limit, and would have read a timeout as fault 0x2000 had it asked.
+it.
 
 A motor only reports when it is commanded: every CONTROL frame is answered
 with one reply, so the controller's feedback rate is its command rate. The
@@ -86,9 +85,8 @@ What the motor does with it (actuator/motors.py closes the loop):
 That is the J60's manual (V1.0.7, g2_deploy_rs docs/datasheets/J60.pdf: 5 the
 frames and their replies, 4.14.3 "on a CAN timeout the motor is disabled",
 5.8 a fault must be cleared before the motor is used again), and why the
-robot's controller sends ERROR_RESET with every ENABLE. Before 2026-11-13
-this module guessed that a timed-out motor damps and takes the next command:
-it does not, a leg whose bus was lost stays limp until it is enabled again.
+robot's controller sends ERROR_RESET with every ENABLE: a leg whose bus was
+lost stays limp until it is enabled again.
 Four things remain this module's assumptions, not in the manual: that the
 timeout runs between CONTROL commands only, from the first one after ENABLE
 (below); that a timeout of 0 ms means none (the manual has the debug tool
@@ -96,13 +94,13 @@ set 0 to talk at its own pace); that ENABLE fails (reply 1) while a fault is
 latched; and SET_HOME's reply, a command the manual does not list (one zero
 byte, as the others').
 
-Until 2026-11-14 the timeout counted from ENABLE too. The robot's controller
-enables its twelve motors one after another, three ERROR_RESET + ENABLE 5 ms
-apart each, and commands none of them until the last is done: by its sleeps
-165 ms for the first, against the 200 ms it sets, and 216 ms where a 5 ms
-sleep takes 6 (measured on OrbStack's VM). There can1's id 2 timed out
-before its first command, and the controller, which never asks for the
-status word, commanded a limp hind right hip from then on and refused to
+Why the timeout does not count from ENABLE. The robot's controller enables
+its twelve motors one after another, three ERROR_RESET + ENABLE 5 ms apart
+each, and commands none of them until the last is done: by its sleeps 165 ms
+for the first, against the 200 ms it sets, and 216 ms where a 5 ms sleep
+takes 6 (measured on OrbStack's VM). Counted from ENABLE, can1's id 2 timed
+out there before its first command, and the controller, which never asks for
+the status word, commanded a limp hind right hip from then on and refused to
 stand on it. The manual does not say when the count starts, and nothing
 measured on the robot does either: this is the reading its controller's
 start-up does not depend on a 35 ms margin for.
@@ -255,6 +253,23 @@ def open_bus(ifname: str) -> socket.socket:
     return s
 
 
+def open_buses(link: str, interfaces) -> list[socket.socket]:
+    """`open_bus` on each interface, or the sim stops saying which `link`
+    (joint_link, bms_link) wants what."""
+    socks: list[socket.socket] = []
+    try:
+        for name in interfaces:
+            socks.append(open_bus(name))
+    except OSError as err:
+        for s in socks:
+            s.close()
+        raise SystemExit(
+            f"{link} can: cannot open {name}: {err}. The interface must exist where "
+            f"the sim runs (scripts/vcan_up.sh makes it, again after a restart of "
+            f"the machine or Docker's VM)") from err
+    return socks
+
+
 @dataclass
 class CanLinkConfig:
     interfaces: tuple[str, ...] = ("can1", "can2", "can3", "can4")
@@ -280,17 +295,7 @@ class CanLink:
         if len(c.delay_ms) != N_BUSES or len(c.drop_rate) != N_BUSES:
             raise ValueError(f"can_delay_ms / can_drop_rate take one value per bus ({N_BUSES})")
         if socks is None:
-            socks = []
-            try:
-                for name in c.interfaces:
-                    socks.append(open_bus(name))
-            except OSError as err:
-                for s in socks:
-                    s.close()
-                raise SystemExit(
-                    f"joint_link can: cannot open {name}: {err}. The interfaces must exist where "
-                    f"the sim runs (scripts/vcan_up.sh makes them, again after a restart of "
-                    f"the machine or Docker's VM)") from err
+            socks = open_buses("joint_link", c.interfaces)
         for s in socks:
             s.setblocking(False)
         self.socks = socks
