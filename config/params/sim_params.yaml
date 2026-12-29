@@ -29,13 +29,11 @@ floor_hole_max_cells: 25              # fill enclosed floor holes up to 0.25 m^2
 # Floor wherever the planner infers one (world.py): the passes of
 # syncai_global_planner's SurfaceMapParams::hole_fill_passes. 0 = off.
 planner_hole_fill_passes: 2
-# The site the viewer starts with (its panel switches between them; each
-# is built once and cached, site_tiles.py): "voxels" = the octomap's cubes,
-# what the sim senses and the planner plans on; "pointcloud" = a smooth
-# Poisson surface from <map>/map.pcd (pcd_mesh.py; dp ~3.5 min the first
-# time; blurs thin structure, bubbles where the map is sparse). Both
-# shaded by the lidar's intensity. A picture either way. ("tsdf", a
-# surface from the keyframe patches, was removed 2026-11-15, unused.)
+# The site the viewer starts with (its panel switches between them;
+# site_tiles.py): "voxels" = the octomap's cubes, what the sim senses and the
+# planner plans on, shaded by the lidar's intensity (built once and cached);
+# "mesh" = <map>/site.glb, the model the site was made from
+# (scripts/blend_scene.py), the voxels where a map has none. A picture either way.
 visual_mesh: voxels
 # The site's look (the panel's Look switch; visual.py): "ramp" = colour
 # by height, shaded by the lidar's intensity; "photo" = the colour the

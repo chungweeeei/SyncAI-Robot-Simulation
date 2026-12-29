@@ -104,7 +104,7 @@ syncai_sim/                        the Python package (python3 -m syncai_sim): o
   visuals/                           the site's picture (nothing the lidar, the feet or the planner see reads it)
     visual.py                          the viewer's look: colour by height, shaded by the lidar's intensity; or the photo
     site_tiles.py                      the site for the browser: 10 m tiles, every voxel face a texel of its intensity or its colour, as GLB, cached
-    pcd_mesh.py                        map.pcd -> a smooth viewer surface (Poisson, open3d), cached
+    pcd.py                             map.pcd: reading it, and which of its points are on the site
     voxel_intensity.py                 map.pcd -> the median intensity of each voxel, cached
     voxel_colour.py                    the mapping run's bag -> the colour the camera saw at each voxel (config/colour/<map>.npz, scripts/colour_map.py)
     bag_camera.py                      the bag's images, camera_info and /tf_static, read from its sqlite file
@@ -468,6 +468,39 @@ risers of 0.1 tan(angle), 0.9 cm at 5 deg and 3.6 cm at 20 deg. Only the
 sim knows these sites: the workspace's localizer has no map of them, so
 drive with `syncai_ctl teleop`, not with goals.
 
+### A site from a Blender model
+
+`scripts/blend_scene.py`, run by Blender on the host, writes a modelled site
+the way a mapped one is written, into `scenes/<name>/` (gitignored), plus
+`site.glb`, the model as the viewer shows it (`visual_mesh: mesh`; the panel's
+Site switch goes to the voxels and back). The model's mesh is a picture only:
+the lidar, the ground and the contacts are the 0.1 m voxels sampled from it.
+Its light is baked from the model's own lamps (Cycles, on the Mac's GPU), so it
+looks as it does in Blender; glass, metal and what glows are lit by the viewer.
+The profile (`config/params/scenes/<name>.yaml`) is written by hand.
+
+```bash
+# on the host; the last three numbers are a spot of open, level floor (x y z), ~5 min
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec \
+    --python-exit-code 1 ../gs_sdf/blender/1f_full_rebuilt_model_i_sim.blend \
+    -P scripts/blend_scene.py -- dp_1f 5 5 0.17
+SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml" docker compose up -d
+```
+
+`dp_1f` is dp's first floor in the model's own, levelled frame: not `map/dp`'s, so
+its waypoints and keepouts do not apply. Checked 2026-12-29: 2.72 M voxels; the
+floor reachable from the spawn is one piece of 1649 m2 (0.25 m clearance),
+north hall to restaurant; the feet's heights on it are within 0.08 cm of the
+model for 99 % of columns; the stand-in controller stood 6 s at six places,
+no falls, x0.99 of real time. Not checked: a walking controller.
+
+What to trust it for: heights are the model's, but an edge (a wall, a table, a
+kerb) is where the 0.1 m grid puts it, up to 10 cm off, so no gap is to be
+judged by it. Glass is a wall, to the lidar too. Print and mats are left out.
+The stairs are voxel steps: climbing them needs a walk and a shape
+(`config/stair_walks/`, `config/stair_shapes/`), which this site has not. All
+of it is fixed; what should move has to be a prop.
+
 ### The whole stack around it
 
 The sim, the robot's controller, the workspace's robot container (the Livox
@@ -673,15 +706,14 @@ is not the robot; worth measuring on the real G23 before trusting the
 planner's ground estimate against the sim.
 
 **The picture** (`visual_mesh`, `--visual-mesh`, the panel's Site switch;
-`visuals/site_tiles.py`). Two sites, each built once and cached: `voxels` (the
-default) is the octomap's cubes, what the sim actually senses and stands on;
-`pointcloud` is a smooth surface reconstructed from the map's `map.pcd`
-(`visuals/pcd_mesh.py`: points kept only on the cleaned voxels, 4 cm, screened
-Poisson, 1.5 M triangles; dp ~3.5 min; it blurs thin structure and bubbles
-where the cloud is sparse). A third, `tsdf` (a TSDF surface integrated
-from the mapping run's keyframe patches with open3d: thin structure kept,
-dp 6 min and 2.5 GB to build), was removed 2026-11-15, unused. Both are
-coloured by
+`visuals/site_tiles.py`). Two sites: `voxels` (the default) is
+the octomap's cubes, what the sim actually senses and stands on, built once and
+cached; `mesh` is the map's own `site.glb` ("A site from a Blender model"), and
+the voxels where a map has none. Two were removed: `tsdf` (a TSDF surface from
+the mapping run's keyframe patches, 2026-11-15, unused) and `pointcloud` (a
+Poisson surface from `map.pcd`, 2026-12-29: it blurred thin structure, and its
+first build, ~3 min in the sim's own process, held the sim and the viewer still:
+195 s on dp_1f). The voxels are coloured by
 height — floors and treads along a ramp, walls a pale copy, undersides grey
 (`visuals/visual.py`) — and shaded by the lidar's intensity, which is what makes a
 lidar map legible: `visuals/voxel_intensity.py` keeps the median intensity of
@@ -693,8 +725,6 @@ The voxel mesh's faces are merged rectangles (a floor slab is one), so the
 shading goes on as a texture: each 10 m tile of each storey is one GLB with
 an atlas in which every rectangle has its own patch of texels, one per voxel
 face (dp: 179 tiles, 2.5 M triangles, 140 MB, built in 9 s once, cached).
-The surfaces' vertices are a few centimetres apart, so there the intensity
-goes on the vertices.
 
 **The photo look** (`visual_look`, `--visual-look`, the panel's Look
 switch). The same tiles painted with the colour the mapping run's camera
@@ -823,7 +853,7 @@ food for the planner's dynamic overlay and TerrainLayer's `obstacle_memory`.
 ## Status
 
 * **Done.** The voxel world and its cleanups, the fitted stairs and ramps, the MID360's recorded pattern, the
-  browser viewer with the voxel / Poisson sites and the photo look.
+  browser viewer with the voxel / mesh sites and the photo look.
   The layered package and the hardware link (2026-11-03): the sim as a
   controller's hardware, checked end to end with the stand-in controller (dp,
   5 s at 1 kHz: ~5000 states, ~4800 commands, 0 falls). ROS removed the same

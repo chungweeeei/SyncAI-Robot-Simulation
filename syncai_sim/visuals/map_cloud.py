@@ -3,7 +3,7 @@ browser viewer's "Lidar map" layer (viewer/web_view.py), with the points'
 intensity, which is what makes a lidar map legible — floor markings, signs,
 glass.
 
-The points are those the picture shows elsewhere (pcd_mesh.on_site: on the
+The points are those the picture shows elsewhere (pcd.on_site: on the
 cleaned voxels, under the per-storey ceiling cut), then a `voxel` grid keeps
 one averaged point per cell. 4 cm keeps 6.1 M on dp, 16 bytes each, more than
 a websocket hands a browser comfortably; 6 cm keeps 2.22 M on 1F and 1.46 M on
@@ -17,7 +17,7 @@ import os
 
 import numpy as np
 
-from syncai_sim.visuals.pcd_mesh import on_site, read_pcd
+from syncai_sim.visuals.pcd import on_site, read_pcd
 from syncai_sim.world.storeys import storey_of
 from syncai_sim.world.build import World
 

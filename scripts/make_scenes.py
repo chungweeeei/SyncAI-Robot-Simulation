@@ -425,7 +425,7 @@ def points(s: Scene) -> np.ndarray:
 
 def write_pcd(path: str, pts: np.ndarray) -> None:
     """Binary x y z intensity, float32: what Point-LIO / clean_map write and
-    visuals/pcd_mesh.read_pcd reads."""
+    visuals/pcd.read_pcd reads."""
     data = np.concatenate([pts, np.full((pts.shape[0], 1), 50.0, np.float32)], axis=1)
     n = pts.shape[0]
     header = ("# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\nFIELDS x y z intensity\n"
@@ -435,12 +435,12 @@ def write_pcd(path: str, pts: np.ndarray) -> None:
         f.write(header.encode("ascii") + data.astype("<f4").tobytes())
 
 
-def write_poses(path: str, track: np.ndarray) -> None:
+def write_poses(path: str, track: np.ndarray, ground: float = 0.0) -> None:
     """poses.txt as the workspace's mapping writes it: name, IMU x y z, the
     orientation (w x y z) level."""
     with open(path, "w") as f:
         for k, (x, y) in enumerate(track):
-            f.write(f"{k}.pcd {x:.4f} {y:.4f} {LIDAR_HEIGHT:.4f} 1 0 0 0\n")
+            f.write(f"{k}.pcd {x:.4f} {y:.4f} {ground + LIDAR_HEIGHT:.4f} 1 0 0 0\n")
 
 
 def _num(v) -> str:

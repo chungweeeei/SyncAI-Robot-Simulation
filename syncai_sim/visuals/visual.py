@@ -130,19 +130,3 @@ def shade_photo(kind: np.ndarray, intensity: np.ndarray | None, photo: np.ndarra
     rgb = np.tile(PHOTO_UNKNOWN, (kind.shape[0], 1)) * factor[:, None]
     rgb[known] = photo[known] * np.asarray(PHOTO_KIND_FACTOR)[kind[known]][:, None]
     return (np.clip(rgb, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-
-
-# A triangle whose normal is within ~40 deg of vertical is a floor (or a tread)
-# or an underside; anything steeper is a wall (or a riser).
-FLAT_NZ = 0.75
-
-
-def surface_kinds(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """(F,) KIND_* of each triangle of a smooth mesh, by its normal (CCW winding)."""
-    a, b, c = (vertices[faces[:, i]].astype(np.float64) for i in range(3))
-    n = np.cross(b - a, c - a)
-    nz = n[:, 2] / np.maximum(np.linalg.norm(n, axis=1), 1e-12)
-    kinds = np.full(faces.shape[0], KIND_WALL, np.int8)
-    kinds[nz >= FLAT_NZ] = KIND_FLOOR
-    kinds[nz <= -FLAT_NZ] = KIND_UNDER
-    return kinds

@@ -7,9 +7,9 @@ numpy>=1.26,<2
 # MuJoCo's own mj_multiRay took 325 ms against the same site as a mesh and
 # scaled linearly against boxes. numba is what makes a Python sim real-time.
 numba==0.68.0
-# The viewer's smooth site from map.pcd (syncai_sim/visuals/pcd_mesh.py:
-# Poisson reconstruction). 0.18.0 is the version tested here
-# (py310 aarch64 wheel). Optional: without it the viewer shows the voxels.
+# Decimates the robot's meshes for the viewer (syncai_sim/entity/robot.py).
+# 0.18.0 is the version tested here (py310 aarch64 wheel). Optional: without
+# it the URDF's meshes are drawn as they are.
 open3d==0.18.0
 # The viewer (syncai_sim/viewer/web_view.py): a Python server in the container,
 # the picture drawn by three.js in the host's browser on its GPU. Pulls trimesh

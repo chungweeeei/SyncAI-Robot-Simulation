@@ -1,0 +1,12 @@
+# dp's first floor as modelled in Blender (gs_sdf's
+# 1f_full_rebuilt_model_i_sim.blend), made by scripts/blend_scene.py; README,
+# "A site from a Blender model". Its frame is the model's own, levelled, not map/dp's.
+#   python3 -m syncai_sim --profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml
+
+map_dir: /home/syncrobotic/sim/scenes/dp_1f
+use_ini_initial_pose: false
+spawn: [5, 5, 0.17, -1.5708]   # x y z(hint) yaw: the atrium, facing the hall
+visual_mesh: mesh
+# The clipping is for a lidar map's stray returns; here a one-voxel post is a post
+# (the barriers', the stools' legs).
+clip_spikes_above_neighbours_m: 0
