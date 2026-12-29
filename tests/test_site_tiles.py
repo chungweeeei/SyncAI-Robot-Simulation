@@ -3,6 +3,7 @@ intensity per voxel, the atlas packing, the painted texels, and tiles the
 browser's loader (trimesh, here) reads back with their texture."""
 
 import io
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -116,3 +117,25 @@ def test_surface_tiles_colour_vertices():
     assert len(tiles) == 1 and tiles[0].triangles == 4
     assert tiles[0].name == "/site/s0/t0_0/p0"
     assert site_tiles.TILE_M == 10.0
+
+
+def test_the_mesh_site_is_the_maps_own_glb_and_the_voxels_without_one(tmp_path):
+    vox = slab_and_wall()
+    rects = exposed_face_rects(vox, RES)
+    glb = voxel_tiles(rects, np.zeros(len(rects), np.int64), RES, None)[0].glb
+    map_dir = tmp_path / "map"
+    map_dir.mkdir()
+    (map_dir / "site.glb").write_bytes(glb)
+    tiles = site_tiles.load_or_build(None, str(map_dir), str(tmp_path / "cache"), "mesh")
+    assert [t.glb for t in tiles] == [glb]
+    assert tiles[0].triangles == 2 * len(rects)
+
+    (map_dir / "site.glb").unlink()
+    stats = SimpleNamespace(cache_key="k", options={}, map_name="map")
+    world = SimpleNamespace(stats=stats, mesh_rects=rects, grid=VoxelGrid(vox, RES),
+                            mesh_rect_storeys=np.zeros(len(rects), np.int64))
+    log = []
+    tiles = site_tiles.load_or_build(world, str(map_dir), str(tmp_path / "cache"), "mesh",
+                                     log=log.append)
+    assert sum(t.triangles for t in tiles) == 2 * len(rects)
+    assert "site.glb" in log[0]

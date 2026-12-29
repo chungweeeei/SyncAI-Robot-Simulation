@@ -35,6 +35,7 @@ import numpy as np
 
 from syncai_sim.scene import scene as sc
 from syncai_sim.visuals import visual
+from syncai_sim.visuals.site_tiles import SITES
 
 VIEW_HZ = 20.0  # poses to the browser per second: a state copy is ~0.3 ms, 20 keep the gait fluid
 TERRAIN_HZ = 2.0  # the terrain boxes, when shown
@@ -177,7 +178,7 @@ class WebView:
         self._switch_site(self._site_mode.value)
 
     def _switch_site(self, mode: str) -> None:
-        """Replace the site's tiles with `mode`'s (voxels / pointcloud)
+        """Replace the site's tiles with `mode`'s (site_tiles.SITES)
         in the panel's look (ramp / photo; site_tiles.py builds a set once
         and caches it)."""
         from syncai_sim.visuals import site_tiles
@@ -288,10 +289,11 @@ class WebView:
         self._storeys = gui.add_dropdown("Storeys", self._storey_modes, initial_value="auto",
                                          hint="auto: the robot's storey and those below it")
         self._site_mode = gui.add_dropdown(
-            "Site", ["voxels", "pointcloud"],
+            "Site", list(SITES),
             initial_value=getattr(self.sim.cfg, "visual_mesh", "voxels"),
             hint="voxels: what the sim senses; pointcloud: the Poisson surface (built once, "
-                 "minutes the first time)")
+                 "minutes the first time); mesh: the model the site was made from "
+                 "(site.glb), where it has one")
 
         self._look = gui.add_dropdown(
             "Look", list(visual.LOOKS), initial_value=getattr(self.sim.cfg, "visual_look", "ramp"),

@@ -52,6 +52,7 @@ from syncai_sim.sensor.prop_rays import ray_aabb, ray_vertical_cylinder
 from syncai_sim.entity.robot import RobotConfig, RobotModel, load_robot
 from syncai_sim.terrains import friction as fr
 from syncai_sim.terrains.terrain_patch import TerrainPatch, TerrainPatchConfig
+from syncai_sim.visuals.site_tiles import SITES
 from syncai_sim.world.build import World, WorldOptions, build_world
 
 @dataclass
@@ -70,7 +71,7 @@ class SimConfig:
     props: list[sc.PropSpec] = field(default_factory=list)
     seed: int = 0
     terrain: TerrainPatchConfig = field(default_factory=TerrainPatchConfig)
-    visual_mesh: str = "voxels"  # the browser's site: voxels | pointcloud (site_tiles.py)
+    visual_mesh: str = "voxels"  # the browser's site: voxels | pointcloud | mesh (site_tiles.py)
     visual_look: str = "ramp"  # its look: ramp | photo (visual.py; photo needs config/colour/<map>.npz)
     # fitted = the fitted flights as fixed boxes (stairs.py); voxels = the
     # patch's boxes there too, risers on the 0.1 m column grid (the sim before 2026-10-25)
@@ -177,8 +178,8 @@ class Simulator:
             motor_model=cfg.motor_model, trunk_inertial=cfg.trunk_inertial,
             foot_solref=tuple(float(v) for v in cfg.foot_solref),
             foot_friction=tuple(float(v) for v in cfg.foot_friction)), log=log)
-        if cfg.visual_mesh not in ("voxels", "pointcloud"):
-            raise ValueError(f"visual_mesh {cfg.visual_mesh!r}: voxels | pointcloud")
+        if cfg.visual_mesh not in SITES:
+            raise ValueError(f"visual_mesh {cfg.visual_mesh!r}: " + " | ".join(SITES))
         if cfg.visual_look not in ("ramp", "photo"):
             raise ValueError(f"visual_look {cfg.visual_look!r}: ramp | photo")
         capacity = cfg.terrain.capacity

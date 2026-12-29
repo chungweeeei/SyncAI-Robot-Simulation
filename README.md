@@ -468,6 +468,37 @@ risers of 0.1 tan(angle), 0.9 cm at 5 deg and 3.6 cm at 20 deg. Only the
 sim knows these sites: the workspace's localizer has no map of them, so
 drive with `syncai_ctl teleop`, not with goals.
 
+### A site from a Blender model
+
+`scripts/blend_scene.py`, run by Blender on the host, writes a modelled site
+the way a mapped one is written, into `scenes/<name>/` (gitignored), plus
+`site.glb`, the model as the viewer shows it (`visual_mesh: mesh`; the panel's
+Site switch goes to the voxels and back). The model's mesh is a picture only:
+the lidar, the ground and the contacts are the 0.1 m voxels sampled from it.
+The profile (`config/params/scenes/<name>.yaml`) is written by hand.
+
+```bash
+# on the host; the last three numbers are a spot of open, level floor (x y z), 2.5 min
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec \
+    --python-exit-code 1 ../gs_sdf/blender/1f_full_rebuilt_model_i_sim.blend \
+    -P scripts/blend_scene.py -- dp_1f 5 5 0.17
+SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml" docker compose up -d
+```
+
+`dp_1f` is dp's first floor in the model's own, levelled frame: not `map/dp`'s, so
+its waypoints and keepouts do not apply. Checked 2026-12-29: 2.72 M voxels; the
+floor reachable from the spawn is one piece of 1649 m2 (0.25 m clearance),
+north hall to restaurant; the feet's heights on it are within 0.08 cm of the
+model for 99 % of columns; the stand-in controller stood 6 s at six places,
+no falls, x0.99 of real time. Not checked: a walking controller.
+
+What to trust it for: heights are the model's, but an edge (a wall, a table, a
+kerb) is where the 0.1 m grid puts it, up to 10 cm off, so no gap is to be
+judged by it. Glass is a wall, to the lidar too. Print and mats are left out.
+The stairs are voxel steps: climbing them needs a walk and a shape
+(`config/stair_walks/`, `config/stair_shapes/`), which this site has not. All
+of it is fixed; what should move has to be a prop.
+
 ### The whole stack around it
 
 The sim, the robot's controller, the workspace's robot container (the Livox
@@ -673,7 +704,8 @@ is not the robot; worth measuring on the real G23 before trusting the
 planner's ground estimate against the sim.
 
 **The picture** (`visual_mesh`, `--visual-mesh`, the panel's Site switch;
-`visuals/site_tiles.py`). Two sites, each built once and cached: `voxels` (the
+`visuals/site_tiles.py`). Two sites, each built once and cached (a third, `mesh`, is the
+map's own `site.glb`: "A site from a Blender model"): `voxels` (the
 default) is the octomap's cubes, what the sim actually senses and stands on;
 `pointcloud` is a smooth surface reconstructed from the map's `map.pcd`
 (`visuals/pcd_mesh.py`: points kept only on the cleaned voxels, 4 cm, screened

@@ -18,6 +18,10 @@ faces: its vertices are a few centimetres apart, so there the intensity goes
 on the vertices. A third, `tsdf` (tsdf_mesh.py: a TSDF surface from the
 mapping run's keyframe patches), was removed 2026-11-15, unused.
 
+`visual_mesh: mesh` is the map directory's own `site.glb` as it is, one tile
+(scripts/blend_scene.py writes it from the Blender model the site's voxels
+were made of): its materials are its look, so neither look touches it.
+
 The `photo` look paints the same texels and vertices with the colour the
 mapping run's camera saw at each voxel (voxel_colour.py, visual.shade_photo)
 when the map has a table (config/colour/<map>.npz); without one the ramp
@@ -43,6 +47,7 @@ from syncai_sim.visuals import visual
 from syncai_sim.world.btree import TREE_MAX_VAL
 from syncai_sim.world.build import World, quad_corners
 
+SITES = ("voxels", "pointcloud", "mesh")
 TILE_M = 10.0
 FORMAT = 1
 ATLAS_MAX = 2048  # texels a side; a tile that needs more gets more parts
@@ -147,6 +152,13 @@ def _glb(vertices: np.ndarray, faces: np.ndarray, uv: np.ndarray | None,
     with io.BytesIO() as buf:
         mesh.export(buf, file_type="glb")
         return buf.getvalue()
+
+
+def _glb_triangles(glb: bytes) -> int:
+    """Triangles in a GLB, from its JSON chunk (indexed primitives)."""
+    doc = json.loads(glb[20:20 + int.from_bytes(glb[12:16], "little")])
+    return sum(doc["accessors"][p["indices"]]["count"] // 3
+               for m in doc["meshes"] for p in m["primitives"])
 
 
 def voxel_tiles(rects: np.ndarray, storeys: np.ndarray, resolution: float, lookup,
@@ -259,10 +271,18 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     for the voxels; the surface adds pcd_mesh.py's own build the first time)."""
     from syncai_sim.visuals import voxel_colour, voxel_intensity
 
-    if visual_mesh not in ("voxels", "pointcloud"):
-        raise ValueError(f"visual_mesh {visual_mesh!r}: voxels | pointcloud")
+    if visual_mesh not in SITES:
+        raise ValueError(f"visual_mesh {visual_mesh!r}: " + " | ".join(SITES))
     if look not in visual.LOOKS:
         raise ValueError(f"look {look!r}: " + " | ".join(visual.LOOKS))
+    if visual_mesh == "mesh":
+        path = os.path.join(map_dir, "site.glb")
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                glb = f.read()
+            return [Tile(0, 0, 0, 0, glb, _glb_triangles(glb))]
+        log(f"[tiles] no {path}: the voxels are shown instead")
+        visual_mesh = "voxels"
     colour_table = None
     if look == "photo":
         colour_table = voxel_colour.load_for(world, log=log)
