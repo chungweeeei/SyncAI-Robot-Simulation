@@ -158,8 +158,7 @@ def apply_overrides(params: dict, overrides: list[str]) -> dict:
 
 
 def world_options(p: dict):
-    """The params' WorldOptions (shared with `python3 -m syncai_sim.visuals.pcd_mesh`,
-    whose cache key must match the sim's world)."""
+    """The params' WorldOptions."""
     from syncai_sim.world.build import WorldOptions
     return WorldOptions(
         visual_max_height_above_column_floor_m=p["visual_max_height_above_column_floor_m"],

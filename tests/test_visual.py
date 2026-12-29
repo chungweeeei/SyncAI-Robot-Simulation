@@ -3,7 +3,7 @@ import pytest
 
 from syncai_sim.visuals import visual
 from syncai_sim.visuals.map_cloud import thin
-from syncai_sim.visuals.pcd_mesh import read_pcd
+from syncai_sim.visuals.pcd import read_pcd
 
 
 def test_ramp_ends():
@@ -39,15 +39,6 @@ def test_shade_by_kind_height_and_intensity():
     shaded = visual.shade(kind, z, np.array([10.0, 120.0, 10.0, 10.0]), (0.0, 10.0))
     assert np.all(shaded[0] < plain[0])  # a dark floor voxel
     assert np.all(shaded[1] >= plain[1])  # a marking: brighter, clipped at white
-
-
-def test_surface_kinds_by_normal():
-    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32)
-    f = np.array([[0, 1, 2],    # normal +z: floor
-                  [0, 2, 1],    # -z: underside
-                  [0, 1, 3]])   # -y: wall
-    assert visual.surface_kinds(v, f).tolist() == [visual.KIND_FLOOR, visual.KIND_UNDER,
-                                                   visual.KIND_WALL]
 
 
 def test_read_pcd_binary(tmp_path):

@@ -104,7 +104,7 @@ syncai_sim/                        the Python package (python3 -m syncai_sim): o
   visuals/                           the site's picture (nothing the lidar, the feet or the planner see reads it)
     visual.py                          the viewer's look: colour by height, shaded by the lidar's intensity; or the photo
     site_tiles.py                      the site for the browser: 10 m tiles, every voxel face a texel of its intensity or its colour, as GLB, cached
-    pcd_mesh.py                        map.pcd -> a smooth viewer surface (Poisson, open3d), cached
+    pcd.py                             map.pcd: reading it, and which of its points are on the site
     voxel_intensity.py                 map.pcd -> the median intensity of each voxel, cached
     voxel_colour.py                    the mapping run's bag -> the colour the camera saw at each voxel (config/colour/<map>.npz, scripts/colour_map.py)
     bag_camera.py                      the bag's images, camera_info and /tf_static, read from its sqlite file
@@ -704,16 +704,14 @@ is not the robot; worth measuring on the real G23 before trusting the
 planner's ground estimate against the sim.
 
 **The picture** (`visual_mesh`, `--visual-mesh`, the panel's Site switch;
-`visuals/site_tiles.py`). Two sites, each built once and cached (a third, `mesh`, is the
-map's own `site.glb`: "A site from a Blender model"): `voxels` (the
-default) is the octomap's cubes, what the sim actually senses and stands on;
-`pointcloud` is a smooth surface reconstructed from the map's `map.pcd`
-(`visuals/pcd_mesh.py`: points kept only on the cleaned voxels, 4 cm, screened
-Poisson, 1.5 M triangles; dp ~3.5 min; it blurs thin structure and bubbles
-where the cloud is sparse). A third, `tsdf` (a TSDF surface integrated
-from the mapping run's keyframe patches with open3d: thin structure kept,
-dp 6 min and 2.5 GB to build), was removed 2026-11-15, unused. Both are
-coloured by
+`visuals/site_tiles.py`). Two sites: `voxels` (the default) is
+the octomap's cubes, what the sim actually senses and stands on, built once and
+cached; `mesh` is the map's own `site.glb` ("A site from a Blender model"), and
+the voxels where a map has none. Two were removed: `tsdf` (a TSDF surface from
+the mapping run's keyframe patches, 2026-11-15, unused) and `pointcloud` (a
+Poisson surface from `map.pcd`, 2026-12-29: it blurred thin structure, and its
+first build, ~3 min in the sim's own process, held the sim and the viewer still:
+195 s on dp_1f). The voxels are coloured by
 height — floors and treads along a ramp, walls a pale copy, undersides grey
 (`visuals/visual.py`) — and shaded by the lidar's intensity, which is what makes a
 lidar map legible: `visuals/voxel_intensity.py` keeps the median intensity of
@@ -725,8 +723,6 @@ The voxel mesh's faces are merged rectangles (a floor slab is one), so the
 shading goes on as a texture: each 10 m tile of each storey is one GLB with
 an atlas in which every rectangle has its own patch of texels, one per voxel
 face (dp: 179 tiles, 2.5 M triangles, 140 MB, built in 9 s once, cached).
-The surfaces' vertices are a few centimetres apart, so there the intensity
-goes on the vertices.
 
 **The photo look** (`visual_look`, `--visual-look`, the panel's Look
 switch). The same tiles painted with the colour the mapping run's camera
@@ -855,7 +851,7 @@ food for the planner's dynamic overlay and TerrainLayer's `obstacle_memory`.
 ## Status
 
 * **Done.** The voxel world and its cleanups, the fitted stairs and ramps, the MID360's recorded pattern, the
-  browser viewer with the voxel / Poisson sites and the photo look.
+  browser viewer with the voxel / mesh sites and the photo look.
   The layered package and the hardware link (2026-11-03): the sim as a
   controller's hardware, checked end to end with the stand-in controller (dp,
   5 s at 1 kHz: ~5000 states, ~4800 commands, 0 falls). ROS removed the same

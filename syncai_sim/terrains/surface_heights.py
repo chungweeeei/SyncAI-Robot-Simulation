@@ -163,7 +163,7 @@ import os
 
 import numpy as np
 
-from syncai_sim.visuals.pcd_mesh import read_pcd
+from syncai_sim.visuals.pcd import read_pcd
 from syncai_sim.world.build import World, read_track
 from syncai_sim import REPO_DIR
 

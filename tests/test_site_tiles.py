@@ -10,7 +10,7 @@ import pytest
 
 from syncai_sim.visuals import site_tiles, visual
 from syncai_sim.world.btree import TREE_MAX_VAL
-from syncai_sim.visuals.site_tiles import pack, surface_tiles, voxel_tiles
+from syncai_sim.visuals.site_tiles import pack, voxel_tiles
 from syncai_sim.world.voxel_grid import VoxelGrid
 from syncai_sim.visuals.voxel_intensity import build as build_intensity
 from syncai_sim.world.build import exposed_face_rects, quad_corners
@@ -83,6 +83,7 @@ def test_voxel_tiles_paint_and_round_trip():
     tiles = voxel_tiles(rects, storeys, RES, lookup)
     assert len(tiles) == 1 and tiles[0].storey == 0 and (tiles[0].ix, tiles[0].iy) == (0, 0)
     assert tiles[0].triangles == 2 * rects.shape[0]
+    assert tiles[0].name == "/site/s0/t0_0/p0"
     mesh = trimesh.load(io.BytesIO(tiles[0].glb), file_type="glb", force="mesh")
     assert mesh.faces.shape[0] == tiles[0].triangles
     uv = mesh.visual.uv
@@ -101,22 +102,6 @@ def test_voxel_tiles_paint_and_round_trip():
     px = image.reshape(-1, image.shape[-1])[:, :3]
     assert (px == floor_rgb).all(axis=1).sum() >= 18 * 10  # 200 faces less the wall's and the marking's columns
     assert (px == mark_rgb).all(axis=1).sum() >= 10  # the marking's column
-
-
-def test_surface_tiles_colour_vertices():
-    pytest.importorskip("trimesh")
-
-    class Mesh:
-        vertices = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1]],
-                            np.float32)
-        faces = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 5], [0, 5, 4]], np.int32)
-        kinds = np.array([visual.KIND_FLOOR, visual.KIND_FLOOR, visual.KIND_WALL, visual.KIND_WALL],
-                         np.int8)
-        storeys = np.array([0, 0, 0, 0], np.int8)
-    tiles = surface_tiles(Mesh(), np.zeros(3), np.array([ORG, ORG, ORG]), RES, None)
-    assert len(tiles) == 1 and tiles[0].triangles == 4
-    assert tiles[0].name == "/site/s0/t0_0/p0"
-    assert site_tiles.TILE_M == 10.0
 
 
 def test_the_mesh_site_is_the_maps_own_glb_and_the_voxels_without_one(tmp_path):

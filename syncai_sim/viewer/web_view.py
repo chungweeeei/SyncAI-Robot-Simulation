@@ -291,9 +291,8 @@ class WebView:
         self._site_mode = gui.add_dropdown(
             "Site", list(SITES),
             initial_value=getattr(self.sim.cfg, "visual_mesh", "voxels"),
-            hint="voxels: what the sim senses; pointcloud: the Poisson surface (built once, "
-                 "minutes the first time); mesh: the model the site was made from "
-                 "(site.glb), where it has one")
+            hint="voxels: what the sim senses; mesh: the model the site was made "
+                 "from (site.glb), where it has one")
 
         self._look = gui.add_dropdown(
             "Look", list(visual.LOOKS), initial_value=getattr(self.sim.cfg, "visual_look", "ramp"),

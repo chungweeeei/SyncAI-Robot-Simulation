@@ -425,7 +425,7 @@ def points(s: Scene) -> np.ndarray:
 
 def write_pcd(path: str, pts: np.ndarray) -> None:
     """Binary x y z intensity, float32: what Point-LIO / clean_map write and
-    visuals/pcd_mesh.read_pcd reads."""
+    visuals/pcd.read_pcd reads."""
     data = np.concatenate([pts, np.full((pts.shape[0], 1), 50.0, np.float32)], axis=1)
     n = pts.shape[0]
     header = ("# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\nFIELDS x y z intensity\n"

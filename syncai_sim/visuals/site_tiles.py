@@ -13,23 +13,18 @@ texture coordinates (world.quad_corners says which corner is which), so the
 geometry stays what it was: two triangles per rectangle. A tile is ~1600
 rectangles and a 512 x 512 atlas on dp; the GLB's PNG is a few tens of KB.
 
-`visual_mesh: pointcloud` (pcd_mesh.py's Poisson surface) has no voxel
-faces: its vertices are a few centimetres apart, so there the intensity goes
-on the vertices. A third, `tsdf` (tsdf_mesh.py: a TSDF surface from the
-mapping run's keyframe patches), was removed 2026-11-15, unused.
-
 `visual_mesh: mesh` is the map directory's own `site.glb` as it is, one tile
 (scripts/blend_scene.py writes it from the Blender model the site's voxels
 were made of): its materials are its look, so neither look touches it.
 
-The `photo` look paints the same texels and vertices with the colour the
+The `photo` look paints the same texels with the colour the
 mapping run's camera saw at each voxel (voxel_colour.py, visual.shade_photo)
 when the map has a table (config/colour/<map>.npz); without one the ramp
 is shown and the log says why.
 
-Cached as cache/<map>/site_tiles-<visual_mesh>-<look>.npz (the GLB bytes of
-every tile), keyed on the world, the intensities, the colour table, the
-look (visual.SHADE_VERSION) and, for the surface, the surface's own cache.
+The voxels are cached as cache/<map>/site_tiles-voxels-<look>.npz (the GLB
+bytes of every tile), keyed on the world, the intensities, the colour table
+and the look (visual.SHADE_VERSION).
 """
 
 from __future__ import annotations
@@ -47,7 +42,7 @@ from syncai_sim.visuals import visual
 from syncai_sim.world.btree import TREE_MAX_VAL
 from syncai_sim.world.build import World, quad_corners
 
-SITES = ("voxels", "pointcloud", "mesh")
+SITES = ("voxels", "mesh")
 TILE_M = 10.0
 FORMAT = 1
 ATLAS_MAX = 2048  # texels a side; a tile that needs more gets more parts
@@ -137,18 +132,14 @@ def _paint(r: np.ndarray, x: np.ndarray, y: np.ndarray, width: int, height: int,
     return image
 
 
-def _glb(vertices: np.ndarray, faces: np.ndarray, uv: np.ndarray | None,
-         image: np.ndarray | None, colours: np.ndarray | None) -> bytes:
+def _glb(vertices: np.ndarray, faces: np.ndarray, uv: np.ndarray, image: np.ndarray) -> bytes:
     import trimesh
     from PIL import Image
 
-    if image is not None:
-        material = trimesh.visual.material.PBRMaterial(
-            baseColorTexture=Image.fromarray(image), metallicFactor=0.0, roughnessFactor=0.9)
-        vis = trimesh.visual.TextureVisuals(uv=uv, material=material)
-        mesh = trimesh.Trimesh(vertices, faces, visual=vis, process=False)
-    else:
-        mesh = trimesh.Trimesh(vertices, faces, vertex_colors=colours, process=False)
+    material = trimesh.visual.material.PBRMaterial(
+        baseColorTexture=Image.fromarray(image), metallicFactor=0.0, roughnessFactor=0.9)
+    vis = trimesh.visual.TextureVisuals(uv=uv, material=material)
+    mesh = trimesh.Trimesh(vertices, faces, visual=vis, process=False)
     with io.BytesIO() as buf:
         mesh.export(buf, file_type="glb")
         return buf.getvalue()
@@ -213,62 +204,21 @@ def voxel_tiles(rects: np.ndarray, storeys: np.ndarray, resolution: float, looku
             base = np.arange(n) * 4
             faces = np.concatenate([np.column_stack((base, base + 1, base + 2)),
                                     np.column_stack((base, base + 2, base + 3))])
-            glb = _glb(corners.reshape(-1, 3).astype(np.float32), faces, uv, image, None)
+            glb = _glb(corners.reshape(-1, 3).astype(np.float32), faces, uv, image)
             tiles.append(Tile(int(st), int(tx), int(ty), part, glb, 2 * n))
     return tiles
 
 
-def surface_tiles(mesh, origin_m: np.ndarray, lo: np.ndarray, resolution: float, lookup,
-                  tile_m: float = TILE_M, colours=None) -> list[Tile]:
-    """pcd_mesh.PcdMesh (vertices, faces, kinds, storeys per face) as tiles
-    with the intensity (or, with `colours`, the photo) on the vertices: a
-    Poisson surface's vertices are a few centimetres apart, which is the
-    texture's resolution anyway."""
-    v, f = mesh.vertices, mesh.faces
-    if f.shape[0] == 0:
-        return []
-    centroid = v[f].mean(axis=1)
-    ix = np.floor(centroid[:, 0] / tile_m).astype(np.int64)
-    iy = np.floor(centroid[:, 1] / tile_m).astype(np.int64)
-    kinds = mesh.kinds.astype(np.int64)
-    vkind = np.full(v.shape[0], visual.KIND_WALL, np.int64)
-    vkind[f[:, 0]] = kinds  # a vertex shared by kinds takes one of its faces'
-    vkind[f[:, 1]] = kinds
-    vkind[f[:, 2]] = kinds
-    floor_v = np.unique(f[kinds == visual.KIND_FLOOR])
-    z_range = visual.height_range(v[floor_v][:, 2] if floor_v.size else np.zeros(0))
-    intensity = None
-    idx = np.floor((v.astype(np.float64) - origin_m[None, :]) / resolution).astype(np.int64) \
-        + lo[None, :]
-    if lookup is not None:
-        intensity = lookup(idx)
-    colours = (visual.shade_photo(vkind, intensity, colours(idx)) if colours is not None
-               else visual.shade(vkind, v[:, 2], intensity, z_range))
-    groups, inverse = np.unique(np.column_stack((mesh.storeys.astype(np.int64), ix, iy)), axis=0,
-                                return_inverse=True)
-    inverse = inverse.reshape(-1)
-    tiles: list[Tile] = []
-    for g, (st, tx, ty) in enumerate(groups):
-        fs = f[inverse == g]
-        used, local = np.unique(fs, return_inverse=True)
-        glb = _glb(v[used].astype(np.float32), local.reshape(-1, 3), None, None, colours[used])
-        tiles.append(Tile(int(st), int(tx), int(ty), 0, glb, int(fs.shape[0])))
-    return tiles
-
-
-def _key(world: World, visual_mesh: str, intensity_key: str | None, surface_key: str | None,
-         look: str = "ramp", colour_key: str | None = None) -> str:
+def _key(world: World, intensity_key: str | None, look: str, colour_key: str | None) -> str:
     return json.dumps({"format": FORMAT, "shade": visual.SHADE_VERSION, "tile_m": TILE_M,
                        "world": [world.stats.cache_key, world.stats.options],
-                       "visual_mesh": visual_mesh, "intensity": intensity_key,
-                       "surface": surface_key, "look": look, "colour": colour_key},
+                       "intensity": intensity_key, "look": look, "colour": colour_key},
                       sort_keys=True)
 
 
 def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
                   look: str = "ramp", log=print) -> list[Tile]:
-    """The site's tiles for the browser, from the cache or built (dp: ~10 s
-    for the voxels; the surface adds pcd_mesh.py's own build the first time)."""
+    """The site's tiles for the browser, from the cache or built (dp: ~10 s)."""
     from syncai_sim.visuals import voxel_colour, voxel_intensity
 
     if visual_mesh not in SITES:
@@ -282,7 +232,6 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
                 glb = f.read()
             return [Tile(0, 0, 0, 0, glb, _glb_triangles(glb))]
         log(f"[tiles] no {path}: the voxels are shown instead")
-        visual_mesh = "voxels"
     colour_table = None
     if look == "photo":
         colour_table = voxel_colour.load_for(world, log=log)
@@ -295,19 +244,8 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     if os.path.isfile(pcd_path):
         st = os.stat(pcd_path)
         intensity_key = f"{st.st_size}-{int(st.st_mtime)}-{voxel_intensity.FORMAT}"
-    surface_key = None
-    surface = None
-    if visual_mesh == "pointcloud":
-        from syncai_sim.visuals.pcd_mesh import load_or_build as load_surface
-        surface = load_surface(map_dir, cache_dir, world, log=log)
-        if surface is None:
-            log("[tiles] no surface: the voxels are shown instead")
-            visual_mesh = "voxels"
-        else:
-            st = os.stat(os.path.join(cache_dir, "pcd_mesh.npz"))
-            surface_key = f"{st.st_size}-{int(st.st_mtime)}"
-    key = _key(world, visual_mesh, intensity_key, surface_key, look, colour_key)
-    path = os.path.join(cache_dir, f"site_tiles-{visual_mesh}-{look}.npz")
+    key = _key(world, intensity_key, look, colour_key)
+    path = os.path.join(cache_dir, f"site_tiles-voxels-{look}.npz")
     if os.path.isfile(path):
         z = np.load(path)
         if str(z["key"]) == key:
@@ -321,12 +259,8 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     table = voxel_intensity.load_or_build(map_dir, cache_dir, world, log=log)
     lookup = table.lookup if table is not None else None
     colours = colour_table.lookup if colour_table is not None else None
-    if visual_mesh == "voxels":
-        tiles = voxel_tiles(world.mesh_rects, world.mesh_rect_storeys, world.grid.res, lookup,
-                            colours=colours)
-    else:
-        tiles = surface_tiles(surface, world.grid.origin_m, world.grid.lo.astype(np.int64),
-                              world.grid.res, lookup, colours=colours)
+    tiles = voxel_tiles(world.mesh_rects, world.mesh_rect_storeys, world.grid.res, lookup,
+                        colours=colours)
     log(f"[tiles] built {len(tiles)} tiles, {sum(t.triangles for t in tiles) / 1e6:.1f} M "
         f"triangles, {sum(len(t.glb) for t in tiles) / 1e6:.0f} MB of GLB in "
         f"{time.perf_counter() - t0:.1f} s")

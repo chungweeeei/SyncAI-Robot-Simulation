@@ -15,10 +15,10 @@ ONNX policies in-process or carry a rigid statue by rules).
    world/        octomap -> VoxelGrid: the TRUTH for lidar rays, the ground
    (truth)       under the robot, whether the trunk is blocked (numba)
           │
-          ├──────────────► visuals/   tiles, the Poisson surface, the
-          │                (picture)  intensity shading, the photo look — drawn
-          │                           by the host's browser (viewer/), read by
-          │                           nothing that senses or stands
+          ├──────────────► visuals/   tiles, the intensity shading, the
+          │                (picture)  photo look — drawn by the host's
+          │                           browser (viewer/), read by nothing
+          │                           that senses or stands
           ▼
    terrains/     the feet's floor: measured heights, flights fitted as
                  staircases, a pool of voxel boxes moved under the robot
