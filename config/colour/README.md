@@ -8,8 +8,8 @@ planner see reads these files; they are the picture only.
 
 Built from the run's bag — its lidar scans, images, `camera_info` and
 `/tf_static`, read without ROS — and Point-LIO's odometry replayed from the
-same bag (`scripts/bag_odom.py` says how; `scripts/colour_map.py` builds the
-table). The bag must be the mapping run of that map, so that the odometry's
+same bag, a text file of `stamp x y z qw qx qy qz` per line; `scripts/colour_map.py`
+builds the table. The bag must be the mapping run of that map, so that the odometry's
 frame is the map's. A voxel the camera never looked at (the robot's back
 and sides, the ceilings) has no entry and is drawn grey; a table is for one
 grid (the octomap's bounds) and the sim refuses one built for another.
