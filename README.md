@@ -475,10 +475,12 @@ the way a mapped one is written, into `scenes/<name>/` (gitignored), plus
 `site.glb`, the model as the viewer shows it (`visual_mesh: mesh`; the panel's
 Site switch goes to the voxels and back). The model's mesh is a picture only:
 the lidar, the ground and the contacts are the 0.1 m voxels sampled from it.
+Its light is baked from the model's own lamps (Cycles, on the Mac's GPU), so it
+looks as it does in Blender; glass, metal and what glows are lit by the viewer.
 The profile (`config/params/scenes/<name>.yaml`) is written by hand.
 
 ```bash
-# on the host; the last three numbers are a spot of open, level floor (x y z), 2.5 min
+# on the host; the last three numbers are a spot of open, level floor (x y z), ~5 min
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec \
     --python-exit-code 1 ../gs_sdf/blender/1f_full_rebuilt_model_i_sim.blend \
     -P scripts/blend_scene.py -- dp_1f 5 5 0.17

@@ -1,6 +1,7 @@
 """scripts/blend_scene.py: what it makes of triangles (the Blender side is not
 run here: the module imports bpy in main only)."""
 
+import json
 import os
 import sys
 
@@ -51,3 +52,38 @@ def test_samples_are_dense_on_a_sliver_and_stay_on_the_triangle():
 def test_print_is_left_out_and_furniture_is_not():
     assert all(bs.PRINT.search(n) for n in ("v2_shop_text_latin", "v2_small_board_lines", "x_mat_2"))
     assert not any(bs.PRINT.search(n) for n in ("v2_floor", "v2_table_material_box", "v2_hall_sofa"))
+
+
+def test_light_is_one_value_across_an_edge_and_a_buried_corner_takes_its_triangles():
+    tris = slab(0.0)
+    normals = np.tile([0.0, 0.0, 1.0], (2, 1))
+    light = np.ones((2, 3, 3))
+    light[0, 0] = 3.0  # corner a, shared: 1 in the other triangle
+    light[0, 1] = 0.0  # corner b, only here: inside something
+    out = bs.smooth(tris, normals, light)
+    assert np.allclose(out[0, 0], 2.0) and np.allclose(out[1, 0], 2.0)
+    assert np.allclose(out[0, 1], 1.5)  # the mean of its triangle's 2 and 1
+    assert (bs.smooth(tris, normals, np.zeros((2, 3, 3))) == 0).all()
+
+
+def test_only_plain_materials_are_unlit_and_the_glb_stays_whole():
+    doc = {"materials": [{"pbrMetallicRoughness": {"metallicFactor": 0, "baseColorFactor": [.5, .5, .5, 1]}},
+                         {"pbrMetallicRoughness": {"metallicFactor": 0}, "alphaMode": "BLEND"},
+                         {"pbrMetallicRoughness": {"metallicFactor": 1}},
+                         {"pbrMetallicRoughness": {"metallicFactor": 0}, "emissiveFactor": [1, 1, 1]}],
+           "meshes": [{"primitives": [{"material": m, "attributes": {"POSITION": 0, "COLOR_0": 1}}
+                                      for m in range(4)]}]}
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    rest = (4).to_bytes(4, "little") + b"BIN\0" + b"data"
+    glb = b"glTF" + (2).to_bytes(4, "little") + (20 + len(text) + len(rest)).to_bytes(4, "little") \
+        + len(text).to_bytes(4, "little") + b"JSON" + text + rest
+    out = bs.unlit(glb, 4.0)
+    n = int.from_bytes(out[12:16], "little")
+    assert int.from_bytes(out[8:12], "little") == len(out) and n % 4 == 0 and out[20 + n:] == rest
+    new = json.loads(out[20:20 + n])
+    assert [("KHR_materials_unlit" in m.get("extensions", {})) for m in new["materials"]] \
+        == [True, False, False, False]
+    assert new["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == [2, 2, 2, 1]
+    assert ["COLOR_0" in p["attributes"] for p in new["meshes"][0]["primitives"]] \
+        == [True, False, False, False]

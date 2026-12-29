@@ -22,11 +22,15 @@ What is print (labels, floor markings, mats) or under 0.1 m is left out of the
 voxels: a voxel would make a 0.1 m block of it. Glass is a wall, to the lidar
 too. The picture is cut at `CUT_Z`, as the voxels' is
 (visual_max_height_above_column_floor_m): the viewer's camera is above the
-ceiling.
+ceiling. Its light is the model's own lamps', baked with the ceiling still on
+(bake_light): the viewer's lamps washed the floor out and left the columns
+black. It is kept per corner, over the textures, not baked into one image: an
+atlas of the whole floor would have a texel every few centimetres.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -41,7 +45,11 @@ PRINT = re.compile(r"joint|_label|_text|_paper|caption|_lines|_logo|_qr|_stripe|
                    r"|_mat(_\d+)?$|_glow|_flower|_cord|_hose_|_tag|_menu")
 MIN_SIZE = 0.1  # m, the largest side of what is still left out
 CUT_Z = 3.0  # m
-TEXTURE_MAX = 2048  # px: the model's 8192 ones are 350 MB each on the GPU
+TEXTURE_MAX = 2048  # px; the 8192 ones (the floors) keep 4096: 90 MB each on the GPU, not 350
+LIGHT_STEP = 0.4  # m, the longest edge of the picture's triangles: the light is per corner
+LIGHT_MAX = 4.0  # the brightest light kept (1: a white surface shows white)
+LIGHT_SAMPLES = 256
+DARK = 0.01  # light under this is none
 CHUNK = 4_000_000  # samples at a time
 
 
@@ -107,6 +115,55 @@ def _batches(arrays, size: int):
         yield np.concatenate(held)
 
 
+def smooth(corners: np.ndarray, normals: np.ndarray, light: np.ndarray) -> np.ndarray:
+    """The light (N, 3, 3) of the triangles' corners (N, 3, 3), each the mean over the
+    corners at its place on faces of its direction (N, 3): one value either side of an
+    edge. A corner with no light at all is inside something (a wall's foot under the
+    floor): it takes its triangle's, or the wall would fade to black above the floor."""
+    key = np.concatenate([np.round(corners.reshape(-1, 3) * 1000),
+                          np.round(np.repeat(normals, 3, axis=0) * 4)], axis=1).astype(np.int64)
+    _, k = np.unique(key, axis=0, return_inverse=True)
+    k = k.reshape(-1)
+
+    def mean(values, seen):
+        n = np.maximum(np.bincount(k, seen), 1)
+        return np.stack([np.bincount(k, values[:, c] * seen) / n for c in range(3)], axis=1)[k]
+
+    first = mean(light.reshape(-1, 3), light.reshape(-1, 3).max(axis=1) > DARK)
+    first = first.reshape(light.shape)
+    seen = first.max(axis=2) > DARK
+    own = (first * seen[..., None]).sum(axis=1) / np.maximum(seen.sum(axis=1), 1)[:, None]
+    filled = np.where(seen[..., None], first, own[:, None])
+    return mean(filled.reshape(-1, 3), filled.reshape(-1, 3).max(axis=1) > DARK).reshape(light.shape)
+
+
+def unlit(glb: bytes, scale: float) -> bytes:
+    """The GLB with its plain materials shown as texture x vertex colour x `scale`,
+    whatever the viewer's lights. Glass, metal and what glows stay lit by the
+    viewer, without the vertex colour."""
+    n = int.from_bytes(glb[12:16], "little")
+    doc, rest = json.loads(glb[20:20 + n]), glb[20 + n:]
+    plain = set()
+    for i, m in enumerate(doc["materials"]):
+        pbr = m.setdefault("pbrMetallicRoughness", {})
+        if (m.get("alphaMode", "OPAQUE") != "OPAQUE" or pbr.get("metallicFactor", 1) > 0.5
+                or any(m.get("emissiveFactor", []))):
+            continue
+        plain.add(i)
+        c = pbr.get("baseColorFactor", [1, 1, 1, 1])
+        pbr["baseColorFactor"] = [v * scale for v in c[:3]] + [c[3]]
+        m["extensions"] = {"KHR_materials_unlit": {}}
+    for mesh in doc["meshes"]:
+        for p in mesh["primitives"]:
+            if p.get("material") not in plain:
+                p["attributes"].pop("COLOR_0", None)
+    doc["extensionsUsed"] = sorted({*doc.get("extensionsUsed", []), "KHR_materials_unlit"})
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    return (glb[:8] + (20 + len(text) + len(rest)).to_bytes(4, "little")
+            + len(text).to_bytes(4, "little") + b"JSON" + text + rest)
+
+
 # --- Blender ---------------------------------------------------------------
 def read_triangles(bpy, objects) -> np.ndarray:
     """World-frame triangles (N, 3, 3) of what is solid."""
@@ -128,6 +185,63 @@ def read_triangles(bpy, objects) -> np.ndarray:
         if f.size and np.ptp(v, axis=0).max() >= MIN_SIZE:
             out.append(v[f.reshape(-1, 3)])
     return np.concatenate(out)
+
+
+def bake_light(bpy, picture) -> None:
+    """The light of the scene's own lamps on `picture` (triangles), as its colour
+    attribute, / LIGHT_MAX: Cycles, on a white copy the light does not see, each
+    triangle shrunk and lifted 2 mm so that no corner is inside its neighbour."""
+    me = picture.data
+    n = len(me.polygons)
+    corners, normals = np.empty(n * 9, np.float32), np.empty(n * 3, np.float32)
+    vertices, index = np.empty(len(me.vertices) * 3, np.float32), np.empty(n * 3, np.int32)
+    me.vertices.foreach_get("co", vertices)
+    me.loops.foreach_get("vertex_index", index)
+    me.polygons.foreach_get("normal", normals)
+    corners, normals = vertices.reshape(-1, 3)[index].reshape(n, 3, 3), normals.reshape(n, 3)
+    shrunk = corners + 0.1 * (corners.mean(axis=1, keepdims=True) - corners)
+    probe = bpy.data.meshes.new("probe")
+    probe.from_pydata((shrunk + 0.002 * normals[:, None]).reshape(-1, 3), [],
+                      np.arange(n * 3).reshape(n, 3))
+    white = bpy.data.materials.new("white")
+    white.use_nodes = True
+    white.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 1, 1, 1)
+    probe.materials.append(white)
+    probe.color_attributes.new("light", "FLOAT_COLOR", "CORNER")
+    o = bpy.data.objects.new("probe", probe)
+    scene = bpy.context.scene
+    scene.collection.objects.link(o)
+    for ray in ("diffuse", "glossy", "transmission", "volume_scatter", "shadow"):
+        setattr(o, f"visible_{ray}", False)
+    picture.hide_render = True
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    scene.render.engine = "CYCLES"
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    if sys.platform == "darwin":
+        prefs.compute_device_type = "METAL"
+        prefs.get_devices()
+        scene.cycles.device = "GPU"
+    scene.cycles.samples = LIGHT_SAMPLES
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"},
+                        target="VERTEX_COLORS")
+    light = np.empty(n * 12, np.float32)
+    probe.color_attributes["light"].data.foreach_get("color", light)
+    light = smooth(corners, normals, light.reshape(n, 3, 4)[:, :, :3])
+    print(f"light: {n} triangles, percentiles 5/50/95/99 "
+          f"{np.round(np.percentile(light, [5, 50, 95, 99]), 2)}")
+    out = np.ones((n * 3, 4), np.float32)
+    out[:, :3] = np.clip(light.reshape(-1, 3) / LIGHT_MAX, 0, 1)
+    for old in list(me.color_attributes):
+        me.color_attributes.remove(old)
+    attribute = me.color_attributes.new("light", "FLOAT_COLOR", "CORNER")
+    attribute.data.foreach_set("color", out.ravel())
+    me.color_attributes.active_color = attribute
+    bpy.data.objects.remove(o)
+    picture.hide_render = False
+    picture.select_set(True)
+    bpy.context.view_layer.objects.active = picture
 
 
 def export_picture(bpy, objects, path: str) -> None:
@@ -162,18 +276,37 @@ def export_picture(bpy, objects, path: str) -> None:
     bpy.context.view_layer.objects.active = joined
     bpy.ops.object.join()
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    whole = joined.copy()  # with its ceiling: what the light falls through and bounces off
+    whole.data = joined.data.copy()
+    bpy.context.scene.collection.objects.link(whole)
     b = bmesh.new()
     b.from_mesh(joined.data)
     bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], plane_co=(0, 0, CUT_Z),
                            plane_no=(0, 0, 1), clear_outer=True)
+    # Halved as often as the longest edge needs and no more: a triangle of no area
+    # gets its long edge back from each triangulation.
+    longest = max(e.calc_length() for e in b.edges)
+    for _ in range(int(np.ceil(np.log2(longest / LIGHT_STEP)))):
+        bmesh.ops.triangulate(b, faces=b.faces[:], quad_method="SHORT_EDGE")
+        # The two options split a triangle into triangles; without them each round
+        # triangulates polygons into slivers, more of them every time.
+        bmesh.ops.subdivide_edges(b, edges=[e for e in b.edges if e.calc_length() > LIGHT_STEP],
+                                  cuts=1, use_grid_fill=True, use_single_edge=True)
+    bmesh.ops.triangulate(b, faces=b.faces[:])
     b.to_mesh(joined.data)
     b.free()
+    bake_light(bpy, joined)
     for image in bpy.data.images:
-        if max(image.size) > TEXTURE_MAX:
-            image.scale(*(max(1, s * TEXTURE_MAX // max(image.size)) for s in image.size))
+        size = max(image.size)
+        if size > TEXTURE_MAX:
+            image.scale(*(max(1, s * max(TEXTURE_MAX, size // 2) // size) for s in image.size))
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
                               export_yup=False, export_image_format="JPEG",
-                              export_animations=False)
+                              export_animations=False, export_vertex_color="ACTIVE")
+    with open(path, "rb") as f:
+        glb = f.read()
+    with open(path, "wb") as f:
+        f.write(unlit(glb, LIGHT_MAX))
 
 
 def main(argv: list[str]) -> None:
