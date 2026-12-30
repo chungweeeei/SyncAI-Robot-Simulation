@@ -120,9 +120,8 @@ one state datagram per physics step and takes a command datagram back.
 Two things the link does that a motor driver would not: a **watchdog**
 (100 ms without a command → damping, kp 0 / kd 2, logged once), so a dead
 controller does not leave its last torque on the joints; and a **short
-catch-up burst** (`max_catch_up_s`, 8 ms), so a late loop never
-hands the controller a quarter second of states while its command stays
-the same.
+catch-up burst** (`max_catch_up_s`, 8 ms), so a late loop does not
+flood the controller with states.
 
 The robot's controllers drive the joints over CAN, so this link's command half
 has no user but the stand-in; its state datagram is what the benches read. How to

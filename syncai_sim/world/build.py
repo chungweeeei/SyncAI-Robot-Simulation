@@ -43,101 +43,48 @@ from syncai_sim import REPO_DIR
 
 @dataclass
 class WorldOptions:
-    # The picture only: drop faces of voxels higher than this above the LOWEST
-    # voxel of their (x, y) column. 0 keeps every face. Ceilings and high walls
-    # are most of a lidar map's faces and matter to nothing the viewer shows
-    # about navigation, so this is the size knob for what the browser is sent;
-    # the voxel grid the sensors read is never filtered.
-    # Measured per storey (storeys.py): over the column's lowest voxel within
-    # its storey, so an upper floor is drawn whole and not cut away as "more
-    # than 3 m above" the floor below it (dp's 2F is 5.3 m over its 1F).
+    # The picture only: drop faces higher than this above the lowest voxel of
+    # their column within its storey (storeys.py), 0 = keep all. Ceilings and
+    # high walls are most of a map's faces, so it sets what the browser is sent.
     visual_max_height_above_column_floor_m: float = 0.0
     # A merged box with at least this many voxels becomes a collision plate.
-    # dp: 16 gives 18 k plates (MuJoCo compiles them in half a second) and a
-    # floor under every spot tried; 100 gave 870 and let a prop fall through.
+    # dp: 16 gives ~20 k plates (compiled in half a second) and a floor under
+    # every spot tried; 100 let a prop fall through.
     plate_min_voxels: int = 16
-    # Voxels higher than this above the lowest one in the map are dropped from
-    # the GRID (not only the visual): a few stray returns 15 m up would
-    # otherwise add empty slices to the dense array.
+    # Voxels higher than this above the map's lowest are dropped from the GRID:
+    # a few stray returns 15 m up would add empty slices to the dense array.
     grid_z_clip_above_lowest_m: float = 12.0
-    # A column whose top stands at least this much above the HIGHEST top among
-    # its eight neighbours is clipped down to that height (0 = off). This
-    # removes the mapping robot's own feet: a lidar map carries one-voxel
-    # spikes 0.2-0.3 m tall along the track where a leg was in view (the
-    # workspace's notes on dp's octomap name them). The planner tolerates them
-    # (its footprint-support rule lets 20 % of a disc be unobserved or odd),
-    # but a sim lidar that renders them makes TerrainLayer mark a lethal post
-    # on the planned path, and on dp MPPI stopped dead 0.3 m before one on
-    # the only route to the stairs (2026-10-23) — a thing the real robot never
-    # sees, because its lidar looks at the real floor. A real post wider than
-    # one voxel or standing next to anything of its height is kept.
-    # 0.1 (one voxel), not 0.2: a single stray return 10-15 cm over the floor
-    # makes a one-voxel post too, and its measured top is that return. On
-    # outdoor_1027 two of them at (13.65, 3.95) and (13.85, 3.55), ~15 cm over
-    # the floor, tripped PPO's front-left foot in 3 of 20 routine-job runs
-    # (2026-10-29); walked through at 0.8 m/s it fell 8 of 40 times with them
-    # and 0 of 40 without. One voxel more clips 3.2 k voxels on outdoor_1027
-    # and 6.3 k on dp, mostly tops of canopies and roofs; dp's ten fitted
-    # flights come out identical.
+    # A column standing at least this much over all eight neighbours is cut down
+    # to the highest of them (0 = off): the mapping robot's own feet and stray
+    # returns. The planner tolerates such posts but TerrainLayer marks them
+    # lethal, and MPPI stopped dead at one on dp. 0.1, not 0.2: posts of ~15 cm
+    # tripped PPO on outdoor_1027 (8 falls in 40 with them, 0 in 40 without).
     clip_spikes_above_neighbours_m: float = 0.1
-    # Erase occupied voxels inside the volume the MAPPING robot's body swept
-    # along `poses.txt`: a cylinder of this radius around each keyframe, from
-    # `track_clear_floor_margin_m` above that keyframe's ground (z - 0.481) to
-    # `track_clear_top_m` above its body. The robot was physically there, so
-    # nothing solid can be: what the map holds there is its own legs, or a
-    # person who walked beside it and survived clean_map. On dp a one-voxel
-    # thin "fence" 0.3-0.4 m tall spanned the corridor on the only route to
-    # the stairs; the planner's footprint rule tolerated it, TerrainLayer in
-    # the sim did not, and MPPI stopped dead (2026-10-23). The radius covers
-    # the legs' stance (feet at y = +-0.16) plus the track's own pose error:
-    # 0.22 left a 0.6 m gap in that fence and MPPI, following a path 0.1 m
-    # off the gap's centre, still touched the stubs. A wall the track passed
-    # close to loses at most a notch. On stairs the margin is measured from
-    # the HIGHEST ground among the keyframes within `track_clear_window` of
-    # this one, so the treads ahead of a climbing robot are never erased
-    # (with the margin from the current tread alone, dp's first flight was
-    # hollowed out along the track: a 0.2 m quantised riser 0.3 m ahead is
-    # exactly what the margin and radius reach). 0 = off.
+    # Erase voxels in the volume the mapping robot's body swept along poses.txt,
+    # a cylinder of this radius per keyframe (0 = off): the robot was there, so
+    # what the map holds is its legs or a passer-by. The radius is the stance
+    # (feet at y +-0.16) plus the track's error; 0.22 left stubs MPPI touched.
+    # The floor margin counts from the highest ground within `track_clear_window`
+    # keyframes, or the treads ahead on a flight are erased too.
     track_clear_radius_m: float = 0.30
     track_clear_floor_margin_m: float = 0.20
     track_clear_top_m: float = 0.30
     track_clear_window: int = 3  # keyframes each side (~0.5 m apart on dp) for the local ground
-    # The converse of the clearing: put a floor voxel under the mapping robot
-    # wherever the map has none. Within this radius of a keyframe, a column
-    # with no occupied voxel between 0.25 m below and 0.45 m above that
-    # keyframe's ground gets one whose top is that ground. The robot stood
-    # there, so there was floor under its stance; the lidar's -7 deg lower
-    # edge never sees the floor within ~4 m, and what it missed on a landing
-    # it crossed once stays a hole in the map. dp's first landing is such a
-    # hole along the planner's path (the planner infers those cells; the sim
-    # read them as a void and refused to step, 2026-10-23). A riser column
-    # ahead (top 0.2 m up) is inside the window and is left alone. 0 = off.
+    # The converse: within this radius of a keyframe, a column with no voxel
+    # from 0.25 m below to 0.45 m above its ground gets a floor there (0 = off).
+    # The lidar's -7 deg lower edge misses the floor within ~4 m, so a landing
+    # crossed once stays a hole the planner walks over (dp's first landing).
     track_floor_fill_radius_m: float = 0.30
     lidar_height_m: float = 0.481  # poses.txt is the IMU frame; ground = z - this
-    # Fill floor holes up to this many columns (0.1 m cells; 0 = off): a region
-    # of columns with no surface, enclosed on every side by floor within a
-    # 0.5 m height band, gets a floor voxel at the median height of the floor
-    # around it. They are what the lidar never saw — the blind cone under the
-    # mapper, under furniture — and dp's octomap holds 3965 of them, the same
-    # count before and after every step above (2539 single columns, ~1190 of
-    # 2-9, 118 of 10-24; 2026-10-23): seen as holes in the viewer, rays went
-    # through them, and a walking foot fits in anything over one column.
-    # Larger regions are left: dp's 40 of 1 m^2 and more include stairwells.
+    # Fill floor holes up to this many columns that are enclosed by floor within
+    # a 0.5 m height band, at its median height (0 = off): what the lidar never
+    # saw, 3965 of them on dp. Larger ones are left: they include stairwells.
     floor_hole_max_cells: int = 25
     # The planner's own hole fill (syncai_global_planner surface_map.cpp,
-    # holeFillPass, its SurfaceMapParams defaults): a column whose neighbours
-    # within this radius hold usable surfaces (no occupied voxel within
-    # body_clearance 0.6 m above) agreeing on a height within one step
-    # (max_step_height 0.17 -> 2 cells), from at least `min_support` of the
-    # disc and three of its four quadrants, and with nothing seen near that
-    # height, is floor; passes run it again on the result, so it closes a
-    # hole ~1.2 m across from the rim in. The planner plans over those cells
-    # (flagged inferred), so the sim must stand on them too: on outdoor_1027
-    # a 33-column hole next to the track (11, 4.2), past the enclosed-hole
-    # limit above, was "traversable" to the planner and the G23 stepped into
-    # it and fell (2026-10-27). Not mirrored: the planner's min_known_free_above
-    # (the world keeps no free voxels), which only refuses slab tops seen from
-    # below as support. 0 passes = off.
+    # holeFillPass, its SurfaceMapParams defaults; 0 passes = off). The planner
+    # plans over the floor it infers, so the sim must stand on it too: the G23
+    # stepped into such a hole on outdoor_1027 and fell. Not mirrored:
+    # min_known_free_above, as the world keeps no free voxels.
     planner_hole_fill_radius_m: float = 0.3
     planner_hole_fill_min_support: float = 0.5
     planner_hole_fill_passes: int = 2

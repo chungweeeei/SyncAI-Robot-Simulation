@@ -1,153 +1,61 @@
 """Where the floor really is inside its voxel, from the map's point cloud.
 
 The feet stand on terrain_patch.py's boxes, one per voxel, and a voxel's top is
-the real surface rounded UP to the 0.1 m grid. On a floor that is not level in
-the map that rounding is not harmless: dp is tilted ~0.5 deg, so every ~13 m the floor crosses a voxel boundary, and along that
-line the lidar's noise puts neighbouring columns on either side of it — a strip
-of random 0.1 m blocks and pits. PPO tripped on one at (5.8, 25.9) under a
-navigation goal, and walking across it from four directions at the speed the
-driver sends (0.56 m/s for a 0.4 command) fell four times out of four
-(2026-10-24). The robot's floor there is flat.
+the real surface rounded up to the 0.1 m grid. dp is tilted ~0.5 deg, so every
+~13 m that rounding makes a strip of random 0.1 m blocks, where PPO fell four
+times out of four (2026-10-24). So every surface voxel (occupied, free above)
+gets a measured top, in this order:
 
-So for every surface voxel (occupied, free above) the median height of the
-`map.pcd` points inside it is kept as that voxel's real top: neighbouring
-floor columns then differ by millimetres, and a stair tread sits at its
-measured height rather than the 0.1 / 0.2 m the grid made of a 0.17 m riser.
-The medians are then smoothed, edge-preserving: each takes the median of the
-measured tops within `smooth_radius` columns (5 x 5 at 0.1 m) that are on its
-own surface (within `same_surface` of it, one voxel up or down). Per-voxel
-medians alone left dp's ground floor rough in the tail — adjacent columns
-differ by 0.4 cm at the median but by more than 2 cm for 8.7 % of pairs and
-more than 4 cm for 3.9 % (lidar noise, two passes drifted apart, people in
-the map; 2026-10-24) — and a 0.044 m foot meets one every few steps. A median
-window flattens blobs narrower than half of it and keeps a real edge sharp: a
-riser (0.17 m) or a kerb is outside `same_surface`, so its other side never
-votes, and a floor's gentle metre-scale undulation passes through.
+**Medians, smoothed** (`build`, `smooth`). The median of the `map.pcd` points in
+the voxel, then the median of the tops on the same surface (`same_surface`)
+within `radius` columns: noise goes, a riser or a kerb stays sharp because its
+other side never votes. A voxel with no point takes the *mean* over all three
+layers instead: its own layer's median kept a lip wherever a slope crosses a
+layer (outdoor_1027, 5-13 cm, two falls). What is still unknown gets a second
+pass at `WIDE_RADIUS`, then terrain_patch.py's voxel middle.
 
-Every surface voxel is smoothed this way, also those with no point inside
-(57 % of dp's ground floor had one with at least three points, 75 % near the
-mapping track; the lidar's lower edge misses the floor close to the mapper):
-it takes the mean of the measured tops on its surface within the window, a
-layer up, level and down alike. Not the median, and not its own layer first
-(as it did from FORMAT 6 to 11): on a slope that crosses a layer the
-measured tops on either side sit at their voxel's edge, and an unmeasured
-voxel that took its own layer's, or the larger side's, kept the lip between
-them. outdoor_1027's road from Home to A (1.2 m over 44 m, a layer every ~4
-m) had 20 such steps over 5 cm, up to 13.6, and PPO fell walking up it twice
-(roll -30, pitch 45 deg; 2026-11-01); 16 of those 20 had a column with no
-point on one side. With the mean over all three layers, 8 (the rest stand
-on measured tops); 6 and 5 cm at the two falls, from 12 and 8.8. The
-own-layer rule was there for dp's filled treads (flight 3's 3.4-3.5 voxels
-took the tread under them, 2026-10-24), which the flight fit below now
-replaces: dp's eleven flights fit as before within 4 mm a riser.
-What is still without a value then gets a second, wider pass
-(`WIDE_RADIUS`, 13 x 13 columns): the floor the lidar never saw near the
-mapper is often wider than the 5 x 5 window. At the top of dp's stairs on 2F
-(y -14.05) a strip of unmeasured voxels kept their voxel tops at 5.20 m, a lip
-7 cm over the measured floor beyond (5.12); PPO tripped on it and fell at
-pitch 45 deg (2026-10-24). Only one with no measured neighbour even there is
-left to terrain_patch.py (the voxel's middle).
+**Seams between two mapping passes** (`blend_track_seams`). Passes that drifted
+apart in height leave a step the building does not have (dp's 2F: 0.12-0.16 m,
+two falls). Where the track walked level but the floor under it jumps, a 1.1 m
+box mean turns the step into a ramp. A real step moves the track's own height
+too, so it is no seam.
 
-Last, **seams between two mapping passes** (`blend_track_seams`). Where the
-map was put together from passes whose heights drifted apart, the measured
-floor carries a step the building does not have: dp's stairwell, landing 2 up
-to the top on 2F, sits ~0.13 m under the rest (the mapping robot's own height
-there is 2.48 / 5.11 over a measured 2.35 / 4.97, where landing 1 and the 2F
-corridor agree with it), so where it meets the corridor the feet found a
-0.12-0.16 m step with a groove before it. The planner, on the voxels, sees a
-level floor there and hands the robot back to PPO 1.2 m before it; PPO met
-the step at 0.7 m/s and fell, twice (2026-10-24), where the real robot walks
-on. The mapping track finds them: along a stretch it walked level, the
-measured floor under it (`floor - ground`, its own height taken off) jumps
-between two keyframes. Around such a jump the floor is replaced by a 1.1 m
-box mean, which turns the step into a ramp of a metre (0.16 m: 8 deg) and
-leaves everything more than half the window from it as it was. A real step
-the robot walked over moved its own height too, so it is no seam; a flight
-beside a landing does not change what is under the robot.
+**Flights the track climbed** (`fit_track_flights`). The median of a riser's face
+is half a step, so per voxel a flight's risers come out at 0.05-0.22 m. Telling
+faces from noisy floor per voxel was tried and rejected; the flight is fitted
+whole instead, n equal risers on equal treads against the upper envelope of the
+points near the track:
 
-And last, **the flights the track climbed are fitted as uniform staircases**
-(`fit_track_flights`). Per voxel, a riser that crosses a column puts its face
-in that column's top voxel, and the median of a face is half a step: dp's
-flight 3 came out as 2.56 / 2.61 / 2.69 / 2.91 ... 3.06 / 3.17 / 3.23 ...
-(risers of 0.05-0.22 m on treads of 0.1-0.3 m), not the building's equal
-risers. HimLoco tipped over backwards or sideways on all four flights of
-the stairwell in 7 of 20 climbs over that surface; over the fitted one it
-did in 3 of 10 (2026-10-25), so the slivers were not what fells it -- the
-fit is here because the stairs are now the building's. Where the points disagree,
-two passes overlap half a riser apart (flight 3's upper half shows tread
-levels 3.39 / 3.45, 3.57 / 3.69), and on flight 4 the lidar saw the risers'
-faces but hardly a tread. A per-voxel rule could not tell a face from a
-noisy floor (15 % of dp's ground-floor voxels spread 5 cm or more, against
-half of a flight's; marking them faces made the floors rougher and the
-flights no better: rejected). So the flight is fitted whole: along the
-track, the upper envelope of the points between 0.35 m under the track's
-ground and 0.3 m over it (the flight's own soffit, seen from the flight
-under it, is ~0.45 m down; a handrail ~0.9 m up), against a staircase of n
-equal risers and equal treads whose two ends are the floor the surface
-already has under the level keyframes before and after the flight (so the
-stairs meet their landings, seams and fixes included). n is held to risers
-of 0.13-0.20 m between those two floors -- free, the fit shortened a flight
-by calling its last treads a landing -- and the points may sit at most 0.07
-m off the landings as a whole (free, an offset of one riser shifted every
-tread by one). Points under the staircase cost a quarter of points over it:
-a tread the lidar never saw leaves only what is under it. On dp: eight
-risers of 0.165-0.174 m on 0.24-0.25 m treads for flights 1 and 2, of 0.163
-on 0.225 for flight 3, seven of 0.170 on 0.245 for flight 4 (its top is the
-stair head's drifted 5.02, not 5.13), residuals 1-1.6 cm. The fitted height
-replaces every surface top within 0.6 m of the track's line and 0.3 m of
-the staircase, from the landing floor before the flight to the one after;
-between an end riser and the landing (at most 0.6 m) it runs from the
-fitted floor to what the landing has there, so a landing's own slope stays
-(dp's landing 2 rises 0.11 m off flight 2 where its seam was ramped:
-flattened to the fitted 2.42, it ended in a 0.11 m step) and a bump before
-it goes (5.12 at the top of flight 4, on a stair head of 5.02).
+* its two ends are the floor under the level keyframes before and after it, so
+  it meets its landings; n is held to `FLIGHT_RISERS`, and the points may sit at
+  most `FLIGHT_OFFSET` off the landings (free, either one slipped by a step);
+* points under the staircase cost less than points over it: a tread the lidar
+  never saw leaves only what is under it;
+* it replaces the tops within `FLIGHT_HALF_WIDTH` of the track's line and
+  `FLIGHT_WINDOW` of the staircase, and runs into the landing's own floor over
+  at most `FLIGHT_END`.
 
-**Stairs the track never climbed** get the same fit from a stand-in walk
-(`read_stair_walks`): `config/stair_walks/<map>.yaml` in this repository lists,
-per stair, a polyline of (x, y, ground) through it, level for a metre at both
-ends and on each landing, which is resampled every `WALK_STEP` into keyframes
-and fitted exactly as the track is. The workspace's planner detects such
-stairs off the map since 2026-10-25 (`stair_detect`) and routes over them, so
-the robot climbs them; without a walk their treads stay the measured ones.
-dp's middle stair is the first (its walk is the planner's detected link).
+dp's stairwell fits with residuals of 1-1.6 cm.
 
-**Ramps** (`smooth_ramps`): a floor that slopes across voxel boundaries keeps
-a step at each, because the edge-preserving median above does not vote
-across one. dp's 1F has a long arched ridge (on site a gentle hump, 0.2 m
-over ~1.2 m each side, x 10-12.6 from y -1.5 to 7.5) between the middle
-stair and the east hall; walked across, the feet met 9 and 6 cm lips at x
-10.5 and 10.8 where the measured tops jumped a layer (-0.41 -> -0.32 ->
--0.25), and PPO fell there 5 times in 19 crossings in the dp patrol batch
-(2026-10-25/26), never anywhere else on 1F. `config/ramps/<map>.yaml` lists
-such places as boxes with a height band; inside one every top in the band
-becomes the plain mean of the band's tops within `RAMP_RADIUS` columns
-(0.7 m), so a lip is spread over its neighbours and the arch stays.
+**Stairs the track never climbed** (`read_stair_walks`) get the same fit from a
+stand-in walk, `config/stair_walks/<map>.yaml`: per stair a polyline of
+(x, y, ground), level for a metre at both ends and on each landing, resampled
+every `WALK_STEP` into keyframes. The planner routes over such stairs
+(`stair_detect`), so the robot climbs them.
 
-**Measured stairs** (`read_stair_shapes`): the fit above takes its tread and
-riser from the points, and the points are the lidar's -- treads it saw from
-above or not at all, risers 0.1 m voxels apart under a handrail. On dp's west
-stairwell it read eight risers of 0.161-0.174 m on 0.22-0.255 m treads per
-flight where the building has 0.19 on 0.27, and HimLoco fell on its second
-flight (roll 13, pitch -45 deg at (-8.69, -11.20), 2026-11-09). The two short
-flights in 2F's small area (x -1.6 .. -0.4) read 0.145 on 0.30-0.31 (on site
-0.13 on 0.31), the middle stair 0.161-0.174 on 0.295-0.30 (0.18 on 0.31). `config/stair_shapes/<map>.yaml`
-lists the measured tread and riser per stair with a box in the map frame;
-a flight whose keyframes' middle is in a box is fitted with that tread, and
-with n risers for the two whole numbers either side of its floor-to-floor
-rise over the measured riser whose riser is within `SHAPE_RISER_TOL` of the
-tape, whichever the points fit better (the floors are still the measured
-landings, so the riser is the rise over n), and only where the staircase
-starts is searched. The tolerance because the points are worst exactly
-where a measurement was needed: on the west stair's third flight, whose
-points fit 8 risers of 0.161 on 0.22, they picked 6 of 0.215 over 7 of
-0.183 for a 0.19 m tape. Not the nearest whole number: on
-the middle stair's flight 2 (2.95 m) that is 16 risers of 0.184 where the
-points show 17 of 0.174 over 4.8 m, and 16 treads of 0.31 ended the flight
-0.38 m short of the 2F edge, leaving an 8 cm hump before the first riser
-down that HimLoco stalled on backwards (2026-11-09: 0.12 m down in 10 s and
-1 fall in 5 runs, against 1.16 m and none on the free fit). It is used whatever its residual -- the tape measure is
-the truth here, the points are not -- and the log names it with the free
-fit's numbers beside it. A flight in no box is fitted as before.
+**Measured stairs** (`read_stair_shapes`). The lidar's points can be wrong about a
+stair: dp's west stairwell read 0.161-0.174 m risers on 0.22-0.255 m treads where
+the building has 0.19 on 0.27, and HimLoco fell there. `config/stair_shapes/<map>.yaml`
+gives the taped tread and riser per stair, with a box in the map frame. A flight
+in the box keeps that tread; n is one of the two whole numbers around rise /
+riser, within `SHAPE_RISER_TOL` of the tape, whichever the points fit better (the
+nearest whole number alone ended a flight 0.38 m short of its landing). It is used
+whatever its residual: the tape is the truth here.
+
+**Ramps** (`smooth_ramps`). A floor that slopes across voxel layers keeps a lip at
+each, because the median does not vote across one (dp's 1F ridge: 6-9 cm, 5 falls
+in 19 crossings). `config/ramps/<map>.yaml` lists such places as boxes with a
+height band; inside one, a top is the mean of the band within `RAMP_RADIUS`.
 
 All of this moves where the feet touch, nothing else: the lidar and the
 planner still read the voxels (CLAUDE.md, rule 2).

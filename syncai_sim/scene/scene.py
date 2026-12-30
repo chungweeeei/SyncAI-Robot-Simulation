@@ -22,7 +22,7 @@ a visual mesh in it made it 628 MB and 5 s.
 Geom groups: 1 robot STL visuals (web_view.py sends them to the browser),
 2 props, 3 collision primitives and plates. The lidar
 never asks MuJoCo about any of them — rays go to VoxelGrid for the site and
-to `prop_rays.py` for the props (mj_multiRay scans every geom per ray; 18 k
+to `prop_rays.py` for the props (mj_multiRay scans every geom per ray; 20 k
 plates would cost hundreds of milliseconds a scan).
 
 Props come from the params as a list of dicts (see `PropSpec`): a pushable box

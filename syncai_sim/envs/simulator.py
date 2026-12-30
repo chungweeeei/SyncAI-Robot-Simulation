@@ -113,10 +113,8 @@ class SimConfig:
     bms_idle_w: float = 40.0
     controller_command_ip: str = "127.0.0.1"
     controller_command_port: int = 50051
-    # A late loop catches up at most this much sim time in one burst, and
-    # drops a debt past it (envs/pacing.py, the main loop and controller_bench):
-    # 8 ms, so that a controller is never handed a quarter second of states in
-    # a few ms while its command stays the same.
+    # The longest catch-up burst of a late loop (envs/pacing.py); why it is
+    # short: locomotion/hardware_link.py, "Timing".
     max_catch_up_s: float = 0.008
 
 

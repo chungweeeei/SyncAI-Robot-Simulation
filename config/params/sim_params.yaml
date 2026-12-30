@@ -8,7 +8,7 @@
 # serial port, the lidar on the Livox protocol. Run with no argument, it is
 # what the robot's controller and the workspace's nav stack connect to
 # unchanged. What that needs of the host is said at each link below and put
-# together in README, "Running". It walks nowhere by itself.
+# together in README, "Setup". It walks nowhere by itself.
 
 # --- world ---------------------------------------------------------------
 # The map comes from the INI ([map] pcd -> its directory's octomap.bt), like
@@ -20,7 +20,7 @@ cache_dir: ""         # default: <sim repo>/cache/<map name>
 # triangles, 3 m keeps 2.5 M). The lidar and the collision queries read the
 # full grid regardless. 0 = draw all.
 visual_max_height_above_column_floor_m: 3.0
-plate_min_voxels: 16         # 18 k plates on dp; the floor under a prop is covered at 16, not at 100
+plate_min_voxels: 16         # 20 k plates on dp; the floor under a prop is covered at 16, not at 100
 clip_spikes_above_neighbours_m: 0.1   # the mapping robot's own feet and one-return posts (world/build.py); 0 keeps them
 track_floor_fill_radius_m: 0.30       # put floor under the mapping robot where the map has none (world/build.py); 0 = off
 track_clear_radius_m: 0.30            # erase what stands where the mapping robot's body was (world/build.py); 0 = off
@@ -166,9 +166,8 @@ torque_bw_hz: 0.0            # first-order torque filter; 0 = off (G2_SIM_TORQUE
 # loop sees a new timestamp each tick (500 works too: it reads each state
 # twice).
 physics_hz: 1000.0
-# A late loop catches up at most this much sim time in one burst, and
-# drops the rest (envs/pacing.py), so a controller is never handed a
-# quarter second of states in a few ms while its command stays the same.
+# The longest catch-up burst of a late loop; the rest is dropped (envs/pacing.py;
+# why it is short: locomotion/hardware_link.py, "Timing").
 max_catch_up_s: 0.008
 
 # --- props -----------------------------------------------------------------
