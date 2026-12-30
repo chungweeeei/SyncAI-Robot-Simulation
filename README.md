@@ -63,6 +63,8 @@ scripts/
   spin_sleep.sh, spin_sleep.c        OrbStack only: a shim that ends a controller's sleeps on time
   make_scenes.py, blend_scene.py     test sites by script; a site from a Blender model
   lidar_pattern.py, colour_map.py    rebuild config/lidar's pattern and a config/colour table from a bag
+docs/architecture.md               the layers, one physics tick, what a controller needs from the sim
+.claude/skills/                    MuJoCo references for Claude Code
 tests/                             pytest; test_simulator_site runs the whole sim on the workspace's map/dp (skips without it)
 cache/, scenes/, run/, log/        generated, gitignored: per-map builds, made sites, the IMU's link, bench reports
 ```
@@ -150,12 +152,19 @@ control() { docker compose -f ../SyncAI-Robot-Control/docker-compose.yml -f dock
 control up --build -d
 control exec controller syncai_ctl stand-up
 control exec controller syncai_ctl lma        # from standing, the MPC takes over
+control exec controller syncai_ctl ppo        # or, from standing: the PPO policy, flat ground
+control exec controller syncai_ctl himloco    # or HimLoco, stairs
 control exec controller syncai_ctl teleop     # drive from the keyboard, Esc ends it
 ```
 
 It takes its settings from one file, `config/controller/syncai_control.toml`
 here. `syncai_ctl` also has `state`, `lie-down`, `damping`, `estop`,
-`reset-safety`, `auto | stance | trot` and `velocity VX VY WZ`.
+`reset-safety`, `auto | stance | trot` (the MPC's gait) and `velocity VX VY WZ`.
+
+The two policies' `.onnx` files are not in git: put them in SyncAI-Robot-Control's
+`policy/` (its `policy/README.md` names them and their checksums). The settings
+file here enables both, and the controller stops at its start when one is missing;
+without them, delete `[controllers.ppo]` and `[controllers.himloco]` from it.
 
 **g2-device-control**, the one before it, is started the same way with
 `../g2-device-control/docker-compose.yml` and `docker-compose.controller.yml`,
@@ -491,7 +500,7 @@ with `waypoints` walks between them, as a person for the planner to avoid.
   starts. What the sim makes different for a controller is a compose file here,
   never a switch in the controller.
 * **Rays and ground against voxels, not MuJoCo.** `mj_multiRay` scans every geom
-  per ray (18 k plates: hundreds of ms a scan), and against the site as one mesh
+  per ray (20 k plates: hundreds of ms a scan), and against the site as one mesh
   its BVH needed 325 ms for the 20 k rays the voxels answer in 1.3 ms. The site's
   mesh in the model also cost 628 MB of MJB and 5 s of compile; without it, 20 MB
   and about a second.
