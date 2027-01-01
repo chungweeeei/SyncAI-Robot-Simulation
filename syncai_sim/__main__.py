@@ -148,7 +148,7 @@ def run(ini, a) -> int:
             for _ in range(steps):
                 sim.step()
             if livox is not None:
-                livox.tick(sim.sim_time, sim.lidar_imu)
+                livox.tick(sim.sim_time, sim.sensors.lidar_imu)
             if sim.sim_time >= next_scan:
                 next_scan = sim.sim_time + 1.0 / cfg.lidar.scan_rate_hz
                 t0 = time.perf_counter()

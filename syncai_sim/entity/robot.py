@@ -29,8 +29,7 @@ sim needs:
   extrinsics are the URDF's, read, not copied.
 
 What else the body can be given — the vendor's trunk inertial, the vendor's
-contact parameters — is `RobotConfig`, each a knob with the sim of before as
-its default (config/params/sim_params.yaml sets the vendor's).
+contact parameters — is `RobotConfig`, the vendor's by default.
 """
 
 from __future__ import annotations
@@ -62,8 +61,7 @@ JOINT_ARMATURE = 0.01
 # the full peak (actuator/motors.py applies it every step) — and, on the joint, the
 # rotor's inertia through the gear (1.1e-4 kg m^2 * 6^2 / 6^2 / 9^2), dry
 # friction and viscous damping fitted so that the loss at top speed is
-# 0.81 / 0.81 / 0.92 Nm. `ideal` is the sim before 2026-10-26:
-# JOINT_ARMATURE everywhere, no friction, the URDF's effort as a flat clamp.
+# 0.81 / 0.81 / 0.92 Nm. `ideal` is JOINT_ARMATURE everywhere, no friction, the URDF's effort as a flat clamp.
 J60_PEAK_TORQUE = (19.94, 19.94, 30.50)  # Nm
 J60_MAX_SPEED = (24.18, 24.18, 15.49)  # rad/s
 J60_ARMATURE = (1.1e-4 * 36, 1.1e-4 * 36, 1.1e-4 * 81)
@@ -101,14 +99,13 @@ class RobotConfig:
     imu_site: str = "imu_site"  # the lidar's IMU, on imu_body
     base_imu_site: str = "base_imu"  # the body's IMU, on base_link
     # The body's physics (the constants above say what each is):
-    motor_model: str = "ideal"  # ideal | j60
-    trunk_inertial: str = "urdf"  # urdf | vendor
+    motor_model: str = "j60"  # ideal | j60
+    trunk_inertial: str = "vendor"  # urdf | vendor
     # The legs' and feet's contact with the terrain boxes (scene.py gives the
-    # boxes the same solref, so the pair's mean is this). The defaults are
-    # MuJoCo's solref and a 1.0 sliding friction; g2_deploy_rs's MuJoCo sim
-    # has solref (0.005, 1) and friction (1, 0.01, 0.01).
-    foot_solref: tuple[float, float] = (0.02, 1.0)
-    foot_friction: tuple[float, float, float] = (1.0, 0.005, 0.0001)
+    # boxes the same solref, so the pair's mean is this): g2_deploy_rs's MuJoCo
+    # sim's. MuJoCo's own are (0.02, 1) and (1, 0.005, 0.0001).
+    foot_solref: tuple[float, float] = (0.005, 1.0)
+    foot_friction: tuple[float, float, float] = (1.0, 0.01, 0.01)
     # Visual STLs decimated (open3d quadric) into this directory, each to
     # `mesh_decimation` of its triangles, never under `mesh_min_triangles`.
     # The URDF's meshes are 274 k triangles (body 100 k, each shank 27 k):

@@ -49,6 +49,7 @@ config/
   lidar/                             the MID360's recorded pattern (a README in it)
 syncai_sim/                        the package (python3 -m syncai_sim)
   __main__.py, config.py             the wall-clock main loop; the parameters and the INI
+  socketcan.py                       a CAN frame and a bus's socket, for the motors and the BMS
   world/                             octomap.bt -> the voxel grid, the truth for rays and ground (build, btree, voxel_grid, greedy_mesh, storeys; pcd and files: reading map.pcd, the caches)
   terrains/                          what the feet stand on: measured heights and fitted flights (surface_heights, stairs), friction zones, the boxes under the feet (terrain_patch)
   entity/robot.py                    the workspace's URDF -> MJCF; the body's physics knobs
@@ -65,7 +66,7 @@ scripts/
   spin_sleep.sh, spin_sleep.c        OrbStack only: a shim that ends a controller's sleeps on time
   make_scenes.py, blend_scene.py     test sites by script; a site from a Blender model
   lidar_pattern.py, colour_map.py    rebuild config/lidar's pattern and a config/maps/colour table from a bag
-docs/architecture.md               the layers, one physics tick, what a controller needs from the sim
+docs/architecture.md               the layers and one physics tick
 .claude/skills/                    MuJoCo references for Claude Code
 tests/                             pytest; test_simulator_site runs the whole sim on the workspace's map/dp (skips without it)
 cache/, scenes/, run/, log/        generated, gitignored: per-map builds, made sites, the IMU's link, bench reports
@@ -108,7 +109,7 @@ with `SIM_AUTOSTART=0`.
 ```bash
 python3 -m syncai_sim                              # the robot
 python3 -m syncai_sim --headless --seconds 30      # no viewer
-python3 -m syncai_sim.world map/dp                 # (re)build a map's voxel world and print its stats
+python3 -m syncai_sim.world map/dp                 # (re)build a map's voxel world and print its stats; a made site: its --profile too
 python3 -m pytest /home/syncrobotic/sim/tests
 ```
 
@@ -211,12 +212,9 @@ On the robot the controller reaches its motors over four CAN buses, one per
 leg, three J60s on each, and commands them at 1 kHz. The sim is those
 motors (`joint_link: can`; `locomotion/can_link.py` is the
 specification): it answers on `can1..can4` with the J60's frames, so the
-same hardware layer that drives the robot drives the sim, with what that
-brings — the protocol's quantisation (a position command resolves 1.2 mrad;
-a zero velocity command decodes to −2.4 mrad/s), feedback only when
-commanded, motors that give no torque until they are enabled, a CAN timeout
-per motor that disables it until its fault is cleared, and a leg that is
-lost alone when its bus is.
+same hardware layer that drives the robot drives the sim. Motors give no torque
+until they are enabled, and one not commanded within its CAN timeout disables
+itself until its fault is cleared.
 
 | bus | leg | joints | motor ids |
 |---|---|---|---|
@@ -225,13 +223,8 @@ lost alone when its bus is.
 | `can3` | FL | 0..2 | |
 | `can4` | HL | 6..8 | |
 
-A motor's position is its own: zero at the homed pose (the leg folded
-against its stops) and positive the way it is mounted, so `motor = sign x
-(joint − home)`; the table of signs and homes is in the module, and
-`StandInCanController` there is the whole mapping in one place. The IMU is
-not on a CAN bus (a serial port on the robot: the next section), nor are
-the base's truth or the foot contacts: the hardware link's state datagram
-(30010) is still sent every step and carries them.
+The signs and homed zeros are in the module; `StandInCanController` there is the
+whole mapping in one place.
 
 The interfaces are virtual (vcan) and must exist on the host the sim and
 the controller share, both on the host's network:
@@ -258,26 +251,17 @@ manual's; the module's docstring lists the four things that are assumed.
 The robot's controller reads two more devices beside its motors, neither on
 the legs' buses, and the sim is both:
 
-* **`imu_link: serial`** — the body IMU is a Yesense unit on a UART
-  (`/dev/ttyTHS1`, 115200 baud) that streams 49-byte frames of acceleration,
-  angular rate and Euler angles. The sim opens a pseudo-terminal, links
-  `imu_serial_port` (`run/syncai_imu` of this checkout) to it and writes
-  the same frames from the body's record, 200 a second
-  (`sensor/imu_serial.py` is the specification, byte-compatible with the
-  controller's reader). The reader runs in the sim's container or in one
-  that shares the host's `/dev/pts` and `run/` with it, as the controller's
-  does (above); a real serial device named by `imu_serial_port` is written
-  instead. A port nobody reads keeps no backlog: more than 50 ms of
-  unread frames is dropped, as a UART would have lost them.
+* **`imu_link: serial`** — the body IMU is a Yesense unit on a UART. The sim
+  opens a pseudo-terminal, links `imu_serial_port` (`run/syncai_imu` of this
+  checkout) to it and writes the unit's frames, 200 a second
+  (`sensor/imu_serial.py` is the specification). The reader runs in the sim's
+  container or in one that shares the host's `/dev/pts` and `run/` with it, as
+  the controller's does (above); a real serial device named by
+  `imu_serial_port` is written instead.
 * **`bms_link: can`** — the battery's BMS (Foxlink Jeff-8S3P) is alone on
-  `can0`, extended frames, and silent until asked: a frame with an item's
-  id is answered with that item, `0x87` starts the cycle of all of them
-  (cell voltages, temperatures, pack voltage, current, state, SOC / SOH)
-  and `0x86` stops it (`sensor/bms_link.py`, from the vendor's protocol
-  document). Behind the numbers is a small battery: the charge falls with
-  the power the robot draws — an idle 40 W plus each joint's mechanical
-  power and winding heat, the latter from the J60 manual's resistance and
-  torque constants — so standing on dp reads about 4 A at 31.7 V.
+  `can0` and silent until asked (`sensor/bms_link.py` is the specification). The
+  charge falls with the power the robot draws: standing on dp reads about 4 A at
+  31.7 V.
 
 Assumed, because nothing at hand says: the IMU's rate (200 Hz), the BMS cycle's
 period (100 ms), the pack's capacity (15 Ah) and the idle draw. There is no
@@ -303,8 +287,8 @@ bringup writes into the driver's JSON; `livox_lidar_ip` /
 it, so a MID360 (dev_type 9) answering a driver configured for a MID360s
 (35) is ignored without a word. Two addresses must exist on the host the
 sim and the robot container share (both on host networking): the lidar's
-IP, which the sim binds, and the driver's `host_ip` (bringup.yaml,
-192.168.1.103), which the SDK binds and whose packets the SDK refuses to
+IP, which the sim binds, and the driver's `host_ip` (bringup's
+`params/models/g23.yaml`, 192.168.1.103), which the SDK binds and whose packets the SDK refuses to
 take as a device's. On a Mac (OrbStack) neither is there; add them to the
 VM's loopback, then restart the robot container so its driver can bind:
 
@@ -382,9 +366,9 @@ between them, and `dp_1f`, the older model of 1F alone.
 
 ```bash
 b() { /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec --python-exit-code 1 "$@"; }
-# map_1221, on the host, ~12 min, from the USD gs_sdf exports (its materials are baked already; gs_sdf's
-# restore/README.md). The numbers are a spot of open, level floor per storey (x y z), one over the other
-b -P scripts/blend_scene.py -- --usd ../gs_sdf/blender/building_1221_c_usd/building_1221_c.usda \
+# map_1221, on the host, ~12 min, from the model's USD, its materials baked to textures. The numbers
+# are a spot of open, level floor per storey (x y z), one over the other
+b -P scripts/blend_scene.py -- --usd <building_1221>.usda \
     map_1221 0.2 2.9 0 0.2 2.9 5.45
 SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/map_1221.yaml" docker compose up -d
 ```
@@ -392,7 +376,7 @@ SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/map_1221.yaml" do
 It is named after the workspace's `map/map_1221`, the scan it was modelled from, but its
 frame is the model's: 1F at 0, 2F at 5.45, the restaurant at -0.25. From the scan's frame
 to it: turn 1.85 degrees about z, then up 0.553 m; the scan also has 2F 0.23 m too high and
-the corridor to the restaurant turned 0.5 degrees (gs_sdf's `restore/frames.py`). So
+the corridor to the restaurant turned 0.5 degrees. So
 waypoints, keepouts and an initial pose of `map/map_1221` do not apply as they are. The two
 share `cache/map_1221` and `config/maps/*/map_1221.yaml`, whose stair walks are in the
 model's frame: move them aside to run the sim on the scan itself. Checked 2027-01-01: 4.1 M voxels; from the
@@ -412,18 +396,14 @@ was tried once and stopped on a landing. The scene's own `octomap.bt` is no map 
 on: it has no free space, which the planner asks for.
 
 ```bash
-# dp_1f, on the host, b() as above; ~9 min in all
-G=../gs_sdf_1225; M=$G/blender/1f_full_rebuilt_model_j.blend; W=$(mktemp -d)
-# the model's procedural materials baked to textures (gs_sdf's scripts), into $W/sim.blend
-b $M -P $G/small/photo_color.py -- dump $W
-b $M -P $G/small/isaac_export.py -- $W/isaac $W/dump.npz $W/sim.blend
+# dp_1f, on the host, b() as above, from a .blend whose procedural materials are baked to textures
 # the last three numbers are a spot of open, level floor (x y z)
-b $W/sim.blend -P scripts/blend_scene.py -- dp_1f 5 5 0.17
+b <dp_1f>.blend -P scripts/blend_scene.py -- dp_1f 5 5 0.17
 SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml" docker compose up -d
 ```
 
 `dp_1f` is dp's first floor in the model's own, levelled frame: not `map/dp`'s, so
-its waypoints and keepouts do not apply. Checked 2026-12-30 (model j): 2.72 M voxels; the
+its waypoints and keepouts do not apply. Checked 2026-12-30: 2.72 M voxels; the
 floor reachable from the spawn is one piece of 1649 m2 (0.25 m clearance),
 north hall to restaurant; the feet's heights on it are within 0.08 cm of the
 model for 99 % of columns; SyncAI-Robot-Control walked 15 m of it on PPO and
@@ -438,10 +418,10 @@ of it is fixed; what should move has to be a prop.
 
 ### The whole stack around it
 
-The sim, the controller (g2-device-control then), the workspace's robot
-container, the backend and the frontend ran together on one Mac (OrbStack,
-2026-11-14/15), each from its own compose file: goals sent through the backend
-were walked on dp. The same has not been recorded with SyncAI-Robot-Control.
+The sim, the controller, the workspace's robot container, the backend and the
+frontend run together on one Mac (OrbStack), each from its own compose file. Goals
+were walked on dp with g2-device-control (2026-11-14/15) and on `map_1221` with
+SyncAI-Robot-Control (2027-01-01, "A site from a Blender model").
 
 1. `scripts/vcan_up.sh` and the host's addresses: the lidar's and the driver's
    (above) and, for g2-device-control, 192.168.1.120, added the same way. Again

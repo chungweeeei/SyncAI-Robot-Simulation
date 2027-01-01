@@ -1,16 +1,9 @@
 """What the robot's body measures: one record per physics step, the way a
 controller's hardware layer reports it.
 
-A legged controller — the robot's own, at the other end of the hardware link
-(locomotion/hardware_link.py) — needs each tick: the body's attitude and
-angular rate, the body's acceleration (a Kalman filter fuses the specific
-force), the twelve joints' q / dq and the torque actually applied (a filter
-confirms a planned contact from the foot force it computes with the
-Jacobian transpose of `tau`), the base position and world-frame linear
-velocity (ground truth, fed straight to an NMPC or used to grade an
-estimate), and which feet touch the ground. `Sensors.read` fills one
-preallocated float32 record with exactly that, in the order the link sends
-it, so the packet is the record's bytes:
+`Sensors.read` fills one preallocated float32 record in the order the hardware
+link sends it, so the packet is the record's bytes (locomotion/hardware_link.py
+says why each field is there):
 
     rpy[3]  acc[3]  gyro[3]  q[12]  dq[12]  tau[12]  base_pos[3]  base_linvel[3]  contact[4]
 
@@ -25,7 +18,7 @@ ground with no load still counts.
 Two IMUs, as on the robot: `base_gyro` / `base_acc` sit on `base_link`
 (entity/robot.py adds the site; the robot's body IMU is in the trunk) and
 are what this record reads; `imu_gyro` / `imu_acc` on `lidar_top_imu` are the
-lidar's own (Simulator.lidar_imu). The lidar's sits ~0.4 m
+lidar's own (`Sensors.lidar_imu`). The lidar's sits ~0.4 m
 up, so its accelerometer sees the lever arm's omega x (omega x r) that a
 controller's filter must not.
 
@@ -120,6 +113,11 @@ class Sensors:
         return self.f
 
     # -- queries that need no record ------------------------------------------------
+    def lidar_imu(self) -> tuple[np.ndarray, np.ndarray]:
+        """The MID360's built-in IMU, on lidar_top_imu: (angular rate rad/s,
+        specific force m/s^2), both in that frame, +9.81 up at rest."""
+        return self.data.sensor("imu_gyro").data.copy(), self.data.sensor("imu_acc").data.copy()
+
     def roll_pitch(self) -> tuple[float, float]:
         R = self.data.xmat[self.base_body].reshape(3, 3)
         return math.atan2(R[2, 1], R[2, 2]), math.asin(max(-1.0, min(1.0, -R[2, 0])))

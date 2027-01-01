@@ -84,7 +84,7 @@ controller_command_port: 50051      # the controller's command port
 #   no nav stack on a host without those addresses.
 lidar_link: livox
 livox_lidar_ip: ""            # "" = the INI's [sensor.lidar] ip, the driver's lidar_configs ip
-livox_lidar_type: ""          # mid360 | mid360s; "" = the INI's [sensor.lidar] type (the JSON is keyed by it)
+livox_lidar_type: ""          # mid360 | mid360s; "" = the INI's [sensor.lidar] source (the JSON is keyed by it)
 livox_points_per_packet: 96   # the MID360's own
 livox_imu_hz: 200.0           # the MID360's own; Point-LIO warns past a 30 ms gap
 

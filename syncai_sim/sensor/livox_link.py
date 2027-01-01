@@ -49,7 +49,7 @@ stamps the pose with it while lio_bridge stamps its TF with the host's
 The robot's points are in the lidar's own frame (lidar_top), each at the
 moment it was fired, not motion-compensated (Point-LIO deskews with the IMU);
 a miss goes out as (0, 0, 0), as the MID360 sends it, keeping the packets
-evenly timed. The IMU is lidar_top_imu's (Simulator.lidar_imu).
+evenly timed. The IMU is lidar_top_imu's (Sensors.lidar_imu).
 """
 
 from __future__ import annotations
@@ -275,7 +275,7 @@ class DeviceClock:
 @dataclass
 class LivoxLinkConfig:
     lidar_ip: str = "192.168.1.172"  # the INI's [sensor.lidar] ip: the driver's lidar_configs
-    dev_type: int = DEV_TYPES["mid360s"]  # the INI's [sensor.lidar] type
+    dev_type: int = DEV_TYPES["mid360s"]  # the INI's [sensor.lidar] source
     serial: str = "SIMMID360S00001"
     points_per_packet: int = 96  # the MID360's own
     imu_hz: float = 200.0  # the MID360's own; Point-LIO warns past a 30 ms gap

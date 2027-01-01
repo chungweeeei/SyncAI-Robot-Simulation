@@ -46,7 +46,7 @@ class WorldOptions:
     # The picture only: drop faces higher than this above the lowest voxel of
     # their column within its storey (storeys.py), 0 = keep all. Ceilings and
     # high walls are most of a map's faces, so it sets what the browser is sent.
-    visual_max_height_above_column_floor_m: float = 0.0
+    visual_max_height_above_column_floor_m: float = 3.0
     # A merged box with at least this many voxels becomes a collision plate.
     # dp: 16 gives ~20 k plates (compiled in half a second) and a floor under
     # every spot tried; 100 let a prop fall through.
@@ -734,10 +734,12 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Build (or refresh) the cached world of a map")
     p.add_argument("map_dir", help="map/<name> directory holding octomap.bt")
     p.add_argument("--cache", default=None, help="cache directory (default cache/<name>)")
+    p.add_argument("--profile", action="append", default=[], metavar="PARAMS.yaml",
+                   help="the site's profile, as given to the sim (repeatable)")
     a = p.parse_args(argv)
     # The sim's own options: a cache built with any other is rebuilt when the sim starts.
-    from syncai_sim.config import PARAM_DEFAULTS, world_options
+    from syncai_sim.config import settings, world_options
     world = build_world(a.map_dir, a.cache or default_cache_dir(a.map_dir),
-                        world_options(PARAM_DEFAULTS))
+                        world_options(settings(a.profile, [])))
     print(json.dumps(asdict(world.stats), indent=2))
     return 0

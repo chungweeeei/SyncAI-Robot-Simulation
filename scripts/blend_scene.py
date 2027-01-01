@@ -4,8 +4,7 @@
         --python-exit-code 1 [<site>.blend] -P scripts/blend_scene.py -- \\
         [--usd <site>.usda] <name> <x> <y> <z> [<x> <y> <z> ...]
 
-The model is the .blend, or the USD gs_sdf exports for Isaac Sim (its materials
-are baked already). (x, y, z) is a spot of open, level floor (z its height), one
+The model is the .blend or a USD, its materials baked to textures. (x, y, z) is a spot of open, level floor (z its height), one
 per storey, the lowest first and at the same x y (a jump across the plan reads as
 a flight of stairs, surface_heights.py): poses.txt's short mapping track goes
 there, and the profile's spawn should be one of them. The model is only read. Into scenes/<name>/ go
@@ -45,7 +44,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_scenes as ms  # noqa: E402
 
-# The names gs_sdf's isaac_export.py gives no collider either.
+# What is left out of a .blend's voxels, by name (a USD says it with its colliders).
 PRINT = re.compile(r"joint|_label|_text|_paper|caption|_lines|_logo|_qr|_stripe|_mark$|_sheet"
                    r"|_mat(_\d+)?$|_glow|_flower|_cord|_hose_|_tag|_menu")
 STAIRS = re.compile(r"tread|flight|landing(?!.*(wall|window))|stringer|handrail|stair_|stairs_rail"
