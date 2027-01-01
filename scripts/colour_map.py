@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Colour a map's voxels from its mapping run's bag: config/colour/<map>.npz,
-what the viewer's `photo` look paints (syncai_sim/voxel_colour.py).
+"""Colour a map's voxels from its mapping run's bag: config/maps/colour/<map>.npz,
+what the viewer's `photo` look paints (syncai_sim/visuals/voxel_colour.py).
 
     python3 scripts/colour_map.py --bag record/rec_20261027_031456_replay \\
         --odom record/rec_20261027_031456_replay/odom.txt --map map/outdoor_1027 \\
-        [--out config/colour/outdoor_1027.npz] [--preview /tmp/outdoor_1027.png]
+        [--out config/maps/colour/outdoor_1027.npz] [--preview /tmp/outdoor_1027.png]
 
 Reads the bag's lidar scans, images, camera_info and /tf_static straight out
-of its sqlite files (no ROS; syncai_sim/livox_bag.py, bag_camera.py) and
-needs, besides, the robot's pose along the bag: `--odom`, a text file of
-`stamp x y z qw qx qy qz` per line — Point-LIO's odometry replayed from the
-same bag, logged by whatever tool (the replay is the workspace's
-docs/localizer-offline-replay.md). The bag must be the map's own mapping run,
-so that the odometry's frame is the map's.
+of its sqlite files (no ROS; syncai_sim/sensor/bag.py) and needs, besides, the
+robot's pose along the bag: `--odom`, a text file of `stamp x y z qw qx qy qz`
+per line — Point-LIO's odometry replayed from the same bag, logged by whatever
+tool. The bag must be the map's own mapping run, so that the odometry's frame
+is the map's.
 Paths are relative to the cwd; in the container the workspace is
 /home/syncrobotic/robot_ws. outdoor_1027 (5240 scans, 14836 frames): 48 s
-and 9 MB, 77 % of the occupied voxels. config/colour/README.md records
+and 9 MB, 77 % of the occupied voxels. config/maps/colour/README.md records
 which bag each committed table came from.
 """
 
@@ -52,10 +51,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bag", required=True, help="rosbag2 directory (its .db3 files)")
-    ap.add_argument("--odom", required=True, help="scripts/bag_odom.py's file for this bag")
+    ap.add_argument("--odom", required=True, help="the odometry file for this bag (stamp x y z qw qx qy qz)")
     ap.add_argument("--map", required=True, help="map/<name> directory (octomap.bt)")
     ap.add_argument("--cache", default=None, help="the sim's cache directory (default cache/<name>)")
-    ap.add_argument("--out", default=None, help="default config/colour/<name>.npz")
+    ap.add_argument("--out", default=None, help="default config/maps/colour/<name>.npz")
     ap.add_argument("--every-scan", type=int, default=1,
                     help="colour every Nth scan (1 = all; 2 halves the time, hardly the coverage)")
     ap.add_argument("--max-range", type=float, default=voxel_colour.MAX_RANGE_M,

@@ -5,7 +5,7 @@ An octomap is occupancy and map.pcd carries intensity; neither knows that
 the kerb is grey, the line on the road red and the hedge green. The mapping
 run's bag does: its camera frames (bag_camera.py), its lidar scans
 (livox_bag.py) and, replayed through Point-LIO, the pose of the robot at
-every instant (scripts/bag_odom.py). This colours the scans and keeps, per
+every instant (`read_odom`). This colours the scans and keeps, per
 voxel of the sim's grid, the median colour of the returns inside it:
 
 1. Every return of a scan is placed in the map frame from the robot's pose
@@ -29,7 +29,7 @@ and sides, the ceilings, the far side of anything — so the photo look
 falls back to a neutral shading there (visual.shade_photo), and shadows,
 exposure and white balance are baked in as the camera had them.
 
-The table lives in config/colour/<map>.npz (COLOUR_DIR, next to the stair
+The table lives in config/maps/colour/<map>.npz (COLOUR_DIR, next to the stair
 walks and ramps: a per-map file of the sim's, built by scripts/colour_map.py
 from the bag and the replayed odometry, not from the map directory alone, so
 not a cache). The sim reads it when the look is `photo` and checks it is for
@@ -45,13 +45,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from syncai_sim.visuals.bag_camera import CameraModel, StaticTransform, rotation_matrix
-from syncai_sim.world.voxel_grid import VoxelGrid
-from syncai_sim.visuals.voxel_intensity import _median_per_key
+from syncai_sim.visuals.bag_camera import (CameraModel, StaticTransform, rotation_matrices,
+                                           rotation_matrix)
+from syncai_sim.world.files import save_npz, stamp
+from syncai_sim.world.voxel_grid import VoxelGrid, linear, median_per_key, table_lookup
 from syncai_sim import REPO_DIR
 
 FORMAT = 1
-COLOUR_DIR = os.path.join(REPO_DIR, "config", "colour")
+COLOUR_DIR = os.path.join(REPO_DIR, "config", "maps", "colour")
 # Returns nearer than this are the robot's own body (the MID360 sees its
 # back and the operator's legs); farther than MAX_RANGE a voxel is under a
 # pixel wide in a 1280 px fisheye (0.1 m at 30 m = 1.4 px) and its colour
@@ -178,22 +179,11 @@ class PoseTrack:
         w = np.clip((t - self.t[i]) / np.where(dt > 0, dt, 1.0), 0.0, 1.0)[:, None]
         p = self.p[i] * (1 - w) + self.p[j] * w
         q = self.q[i] * (1 - w) + self.q[j] * w
-        q /= np.linalg.norm(q, axis=1, keepdims=True)
         return rotation_matrices(q), p
 
 
-def rotation_matrices(q: np.ndarray) -> np.ndarray:
-    """(N, 3, 3) of unit quaternions (N, 4) w x y z."""
-    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
-    return np.stack([
-        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], axis=-1),
-        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], axis=-1),
-        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], axis=-1),
-    ], axis=1)
-
-
 def read_odom(path: str) -> PoseTrack:
-    """scripts/bag_odom.py's file: `stamp x y z qw qx qy qz` per line."""
+    """Point-LIO's odometry over the bag: `stamp x y z qw qx qy qz` per line."""
     rows = np.loadtxt(path, comments="#", ndmin=2)
     if rows.shape[1] < 8:
         raise ValueError(f"{path}: expected `stamp x y z qw qx qy qz` per line")
@@ -210,24 +200,10 @@ class VoxelColour:
     lo: np.ndarray  # (3,) int64, the grid's lowest absolute voxel index (VoxelGrid.lo)
     shape: tuple[int, int, int]
 
-    def _linear(self, idx: np.ndarray) -> np.ndarray:
-        local = np.asarray(idx, dtype=np.int64) - self.lo[None, :]
-        nx, ny, nz = self.shape
-        inside = np.all((local >= 0) & (local < np.array([nx, ny, nz])[None, :]), axis=1)
-        lin = (local[:, 0] * ny + local[:, 1]) * nz + local[:, 2]
-        return np.where(inside, lin, -1)
-
     def lookup(self, idx: np.ndarray) -> np.ndarray:
         """(N, 3) float32 rgb (0-255) of absolute voxel indices (N, 3); NaN
         where the camera never saw the voxel."""
-        lin = self._linear(idx)
-        out = np.full((lin.shape[0], 3), np.nan, dtype=np.float32)
-        if self.keys.shape[0] == 0:
-            return out
-        pos = np.minimum(np.searchsorted(self.keys, lin), self.keys.shape[0] - 1)
-        hit = (lin >= 0) & (self.keys[pos] == lin)
-        out[hit] = self.rgb[pos[hit]]
-        return out
+        return table_lookup(self.keys, self.rgb, linear(idx - self.lo, self.shape))
 
 
 class Builder:
@@ -244,17 +220,15 @@ class Builder:
 
     def add(self, points_m: np.ndarray, rgb: np.ndarray) -> int:
         """Keep the observations that fall inside the grid; returns how many."""
-        nx, ny, nz = self.shape
-        local = np.floor((np.asarray(points_m, np.float64) - self.origin_m[None, :]) / self.res
-                         ).astype(np.int64)
-        inside = np.all((local >= 0) & (local < np.array([nx, ny, nz])[None, :]), axis=1)
-        local = local[inside]
-        if local.shape[0] == 0:
-            return 0
-        self._keys.append((local[:, 0] * ny + local[:, 1]) * nz + local[:, 2])
-        self._rgb.append(np.asarray(rgb, np.uint8)[inside])
-        self.observations += local.shape[0]
-        return local.shape[0]
+        lin = linear(np.floor((np.asarray(points_m, np.float64) - self.origin_m) / self.res),
+                     self.shape)
+        inside = lin >= 0
+        n = int(inside.sum())
+        if n:
+            self._keys.append(lin[inside])
+            self._rgb.append(np.asarray(rgb, np.uint8)[inside])
+            self.observations += n
+        return n
 
     def table(self) -> VoxelColour:
         if not self._keys:
@@ -264,7 +238,7 @@ class Builder:
         rgb = np.concatenate(self._rgb)
         channels = []
         for c in range(3):
-            k, v = _median_per_key(keys, rgb[:, c].astype(np.float32))
+            k, v = median_per_key(keys, rgb[:, c].astype(np.float32))
             channels.append(v)
         _, count = np.unique(keys, return_counts=True)  # the same sorted keys as k
         return VoxelColour(k, (np.stack(channels, axis=1) + 0.5).astype(np.uint8), count,
@@ -359,12 +333,9 @@ def build_from_bag(bag: str, track: PoseTrack, grid: VoxelGrid, camera: Camera,
 # --- the file ----------------------------------------------------------------
 
 def save(path: str, table: VoxelColour, meta: dict) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp.npz"
-    np.savez_compressed(tmp, format=FORMAT, keys=table.keys, rgb=table.rgb,
-                        count=table.count.astype(np.int32), lo=table.lo,
-                        shape=np.array(table.shape), meta=json.dumps(meta))
-    os.replace(tmp, path)
+    save_npz(path, compress=True, format=FORMAT, keys=table.keys, rgb=table.rgb,
+             count=table.count.astype(np.int32), lo=table.lo,
+             shape=np.array(table.shape), meta=json.dumps(meta))
 
 
 def load(path: str) -> tuple[VoxelColour, dict]:
@@ -404,5 +375,4 @@ def file_key(map_name: str, colour_dir: str = COLOUR_DIR) -> str | None:
     path = table_path(map_name, colour_dir)
     if not os.path.isfile(path):
         return None
-    st = os.stat(path)
-    return f"{st.st_size}-{int(st.st_mtime)}-{FORMAT}"
+    return "-".join(map(str, [*stamp(path), FORMAT]))

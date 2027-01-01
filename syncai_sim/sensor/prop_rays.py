@@ -1,10 +1,10 @@
 """Analytic ray tests for the props, so the lidar sees them without MuJoCo.
 
 `mj_multiRay` tests every geom against every ray (a bounding-sphere check per
-pair, no BVH for primitives), which with the site's 18 k collision plates in
+pair, no BVH for primitives), which with the site's 20 k collision plates in
 the model would cost hundreds of milliseconds per scan. The props are a
 handful of boxes and vertical cylinders, so they are intersected here in
-numpy — a few milliseconds for 20 k rays — and the node keeps the nearer of
+numpy — a few milliseconds for 20 k rays — and the simulator keeps the nearer of
 the site hit (`VoxelGrid.cast`) and the prop hit per ray.
 
 Boxes are treated as world-axis-aligned (a pushed crate may rotate a little;

@@ -9,8 +9,9 @@
 #   docker compose logs -f sim      # the sim's output
 #   docker compose exec sim bash    # then see README "Running"
 #
-# The robot's controller is not started here: it has its own repository and
-# its own compose file, which docker-compose.controller.yml goes over.
+# The robot's controller is not started here: it has its own repository and its
+# own compose file, which docker-compose.syncai-control.yml goes over
+# (docker-compose.controller.yml for g2-device-control).
 #
 # The workspace is mounted, not copied, for two things only: the maps under
 # its map/ and the robot's URDF and meshes under src/syncai_bringup. Nothing
@@ -43,9 +44,7 @@ services:
     # The host's network, always: the CAN interfaces are the host's (a vcan
     # is seen in no other network namespace), the lidar's IP is an address of
     # the host, and the controller and the nav stack find the sim's UDP ports
-    # on 127.0.0.1. Until 2026-11-15 a bridge network was the default and a
-    # second compose file switched to this one; nothing the robot's software
-    # connects to worked on the bridge.
+    # on 127.0.0.1. Nothing the robot's software connects to works on a bridge.
     network_mode: host
     environment:
       HOME: /home/syncrobotic

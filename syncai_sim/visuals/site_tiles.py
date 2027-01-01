@@ -1,7 +1,7 @@
 """The site for the browser, tile by tile: every voxel face painted with its
 lidar intensity on the height ramp, as GLB files the viewer sends once.
 
-The voxel mesh is rectangles (world.exposed_face_rects: coplanar faces
+The site is rectangles (world/build.py exposed_face_rects: coplanar faces
 merged), and a rectangle's corners cannot carry a colour per voxel face — a
 5 m floor slab is one rectangle. So each tile (TILE_M squares of the site,
 one per storey) gets a texture: an atlas in which every rectangle has a
@@ -9,7 +9,7 @@ patch of n1 x n2 texels, one per voxel face, painted by visual.shade from
 the face's height and its voxel's intensity (voxel_intensity.py), with a
 one-texel gutter of its own edge around it so the GPU's linear filtering
 never blends a neighbour in. The rectangle's four corners carry the patch's
-texture coordinates (world.quad_corners says which corner is which), so the
+texture coordinates (quad_corners says which corner is which), so the
 geometry stays what it was: two triangles per rectangle. A tile is ~1600
 rectangles and a 512 x 512 atlas on dp; the GLB's PNG is a few tens of KB.
 
@@ -19,7 +19,7 @@ were made of): its materials are its look, so neither look touches it.
 
 The `photo` look paints the same texels with the colour the
 mapping run's camera saw at each voxel (voxel_colour.py, visual.shade_photo)
-when the map has a table (config/colour/<map>.npz); without one the ramp
+when the map has a table (config/maps/colour/<map>.npz); without one the ramp
 is shown and the log says why.
 
 The voxels are cached as cache/<map>/site_tiles-voxels-<look>.npz (the GLB
@@ -41,6 +41,7 @@ import numpy as np
 from syncai_sim.visuals import visual
 from syncai_sim.world.btree import TREE_MAX_VAL
 from syncai_sim.world.build import World, quad_corners
+from syncai_sim.world.files import save_npz, stamp
 
 SITES = ("voxels", "mesh")
 TILE_M = 10.0
@@ -242,8 +243,7 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     pcd_path = os.path.join(map_dir, "map.pcd")
     intensity_key = None
     if os.path.isfile(pcd_path):
-        st = os.stat(pcd_path)
-        intensity_key = f"{st.st_size}-{int(st.st_mtime)}-{voxel_intensity.FORMAT}"
+        intensity_key = "-".join(map(str, [*stamp(pcd_path), voxel_intensity.FORMAT]))
     key = _key(world, intensity_key, look, colour_key)
     path = os.path.join(cache_dir, f"site_tiles-voxels-{look}.npz")
     if os.path.isfile(path):
@@ -264,10 +264,7 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     log(f"[tiles] built {len(tiles)} tiles, {sum(t.triangles for t in tiles) / 1e6:.1f} M "
         f"triangles, {sum(len(t.glb) for t in tiles) / 1e6:.0f} MB of GLB in "
         f"{time.perf_counter() - t0:.1f} s")
-    os.makedirs(cache_dir, exist_ok=True)
-    tmp = path + ".tmp.npz"
-    np.savez(tmp, key=key,
+    save_npz(path, key=key,
              meta=json.dumps([[t.storey, t.ix, t.iy, t.part, t.triangles] for t in tiles]),
              **{f"t{k}": np.frombuffer(t.glb, dtype=np.uint8) for k, t in enumerate(tiles)})
-    os.replace(tmp, path)
     return tiles

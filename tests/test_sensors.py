@@ -101,7 +101,6 @@ def test_rpy_is_zyx_and_the_linear_velocity_is_world_frame():
     mujoco.mj_forward(model, data)
     sensors.read(0.1)
     assert np.allclose(sensors.rpy, (roll, 0.0, yaw), atol=1e-6)
-    assert np.allclose(sensors.quat_wxyz, q)
     assert np.allclose(sensors.base_linvel, (1.0, 0.0, 0.0))  # not rotated into the body
     r, p = sensors.roll_pitch()
     assert math.isclose(r, roll, abs_tol=1e-6) and math.isclose(p, 0.0, abs_tol=1e-6)

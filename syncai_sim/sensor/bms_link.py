@@ -60,7 +60,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from syncai_sim.locomotion.can_link import FRAME_SIZE, open_bus, pack_frame, unpack_frame
+from syncai_sim.locomotion.can_link import FRAME_SIZE, open_buses, pack_frame, unpack_frame
 from syncai_sim.sensor.proprioception import Sensors
 
 CAN_EFF_FLAG = 0x80000000  # extended frame format: every frame of this BMS
@@ -108,13 +108,7 @@ class Bms:
             raise ValueError(f"bms: soc {c.soc} in 0..1, capacity {c.capacity_ah} Ah and "
                              f"period {c.period_ms} ms above 0")
         if sock is None:
-            try:
-                sock = open_bus(c.interface)
-            except OSError as err:
-                raise SystemExit(
-                    f"bms_link can: cannot open {c.interface}: {err}. The interface must exist "
-                    f"where the sim runs (scripts/vcan_up.sh makes it, again after a restart of "
-                    f"the machine or Docker's VM)") from err
+            sock, = open_buses("bms_link", [c.interface])
         sock.setblocking(False)
         self.sock = sock
         self.soc = float(c.soc)

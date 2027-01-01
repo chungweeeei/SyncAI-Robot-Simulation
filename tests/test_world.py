@@ -1,12 +1,11 @@
 import numpy as np
 
-from syncai_sim.visuals import visual
 from syncai_sim.world.btree import TREE_MAX_VAL
 from syncai_sim.world.build import (
     clear_track_volume,
     clip_spikes,
     column_floor_filter,
-    exposed_face_mesh,
+    exposed_face_rects,
     fill_floor_holes,
     fill_planner_holes,
     fill_track_floor,
@@ -19,31 +18,10 @@ def _grid(x, y, z):
     return np.stack(np.meshgrid(x, y, z, indexing="ij"), axis=-1).reshape(-1, 3)
 
 
-def test_single_voxel_mesh_is_a_cube():
-    v, f, d = exposed_face_mesh(np.array([[ORG, ORG, ORG]]), 0.1)
-    # Six faces, four corners each: vertices are not shared across directions.
-    assert v.shape == (24, 3) and f.shape == (12, 3)
-    assert sorted(np.bincount(d).tolist()) == [2] * 6
-    # Each face's vertices lie on its plane: one direction per vertex.
-    for k, (axis, sign) in enumerate(visual.DIRECTIONS):
-        pts = v[np.unique(f[d == k])]
-        assert np.allclose(pts[:, axis], 0.1 if sign > 0 else 0.0)
-    assert np.allclose(v.min(axis=0), [0, 0, 0]) and np.allclose(v.max(axis=0), [0.1, 0.1, 0.1])
-    # Every triangle's normal points away from the cube centre (outward winding).
-    c = np.array([0.05, 0.05, 0.05])
-    for tri in f:
-        p0, p1, p2 = v[tri]
-        n = np.cross(p1 - p0, p2 - p0)
-        assert np.dot(n, (p0 + p1 + p2) / 3 - c) > 0
-
-
 def test_slab_faces_merge():
     slab = _grid(range(ORG, ORG + 20), range(ORG, ORG + 10), [ORG])
-    v, f, _ = exposed_face_mesh(slab, 0.1)
-    # Top and bottom merge to one rectangle each; the four sides to one each:
-    # 6 rectangles -> 12 triangles, 4 corners each.
-    assert f.shape == (12, 3)
-    assert v.shape == (24, 3)
+    # Top and bottom merge to one rectangle each, the four sides to one each.
+    assert exposed_face_rects(slab).shape == (6, 7)
 
 
 def test_column_floor_filter_trims_tall_columns():

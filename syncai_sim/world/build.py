@@ -2,17 +2,16 @@
 
     btree.read_occupied_leaves   leaf cubes                    (dp: 3-4 s, 1.6 M)
     cubes_to_voxels              (M, 3) voxel indices          -> VoxelGrid (truth)
-    exposed faces, greedy-merged (F, 3) triangles + vertices   -> the browser's tiles (visuals/)
+    exposed_face_rects           (Q, 7) rectangles of faces    -> the browser's tiles (visuals/)
     greedy_mesh.merge_voxels     big boxes ("plates")          -> MuJoCo collision for props
 
-Why three forms. The *voxel grid* is what the lidar, the ground query and the
-trunk's blocking test read (`voxel_grid.py`): exact, fast, and the same tree
-the Octo3D planner plans on. MuJoCo never sees it. The *visual mesh* is only
-for the picture: the exposed voxel faces merged into rectangles (dp: 4.2 M
-faces -> 1.75 M quads -> 3.5 M triangles, under 2 M with the height band),
-which `visuals/site_tiles.py` turns into the browser's GLB tiles. It is not in
-the MJCF at all (until 2026-10-26 it was, with contype 0, and cost 628 MB of
-MJB and 5 s of compile for BVHs nothing used). The
+Why three forms. The *voxel grid* is what the lidar and the ground query read
+(`voxel_grid.py`): exact, fast, and the same tree the Octo3D planner plans
+on. MuJoCo never sees it. The *rectangles* are only for the picture: the
+exposed voxel faces, coplanar ones merged (dp: 4.2 M faces -> 1.75 M
+rectangles, under 1 M with the height band), which `visuals/site_tiles.py`
+paints as the browser's GLB tiles. They are not in the MJCF (a visual mesh
+there cost 628 MB of MJB and 5 s of compile for BVHs nothing used). The
 *plates* are the few large boxes the greedy merge produces (floor slabs, long
 walls) kept as real collision geoms so that props — the box the robot pushes,
 the walking cylinder — stand on floors and stop at walls; the small fragments
@@ -30,118 +29,62 @@ import json
 import math
 import os
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 import numba as nb
 import numpy as np
 
 from syncai_sim.world import btree, greedy_mesh
-from syncai_sim.visuals import visual
+from syncai_sim.world.files import map_name, save_npz, stamp
 from syncai_sim.world.storeys import storey_bounds, storey_of
-from syncai_sim.world.voxel_grid import VoxelGrid
+from syncai_sim.world.voxel_grid import VoxelGrid, dense
 from syncai_sim import REPO_DIR
 
 
 @dataclass
 class WorldOptions:
-    # Visual mesh only: drop faces of voxels higher than this above the LOWEST
-    # voxel of their (x, y) column. 0 keeps every face. Ceilings and high walls
-    # are most of a lidar map's triangles and matter to nothing the viewer
-    # shows about navigation, so this is the size knob (what the browser is
-    # sent, and what the llvmpipe window of before had to draw); the voxel grid
-    # the sensors read is never filtered. The column's lowest voxel is a crude
-    # "ground" (under a balcony it is the floor below), hence a knob, not a
-    # default.
-    # Measured per storey (storeys.py): over the column's lowest voxel within
-    # its storey, so an upper floor is drawn whole and not cut away as "more
-    # than 3 m above" the floor below it (dp's 2F is 5.3 m over its 1F).
+    # The picture only: drop faces higher than this above the lowest voxel of
+    # their column within its storey (storeys.py), 0 = keep all. Ceilings and
+    # high walls are most of a map's faces, so it sets what the browser is sent.
     visual_max_height_above_column_floor_m: float = 0.0
     # A merged box with at least this many voxels becomes a collision plate.
-    # dp: 16 gives 18 k plates (MuJoCo compiles them in half a second) and a
-    # floor under every spot tried; 100 gave 870 and let a prop fall through.
+    # dp: 16 gives ~20 k plates (compiled in half a second) and a floor under
+    # every spot tried; 100 let a prop fall through.
     plate_min_voxels: int = 16
-    # Voxels higher than this above the lowest one in the map are dropped from
-    # the GRID (not only the visual): a few stray returns 15 m up would
-    # otherwise add empty slices to the dense array.
+    # Voxels higher than this above the map's lowest are dropped from the GRID:
+    # a few stray returns 15 m up would add empty slices to the dense array.
     grid_z_clip_above_lowest_m: float = 12.0
-    # A column whose top stands at least this much above the HIGHEST top among
-    # its eight neighbours is clipped down to that height (0 = off). This
-    # removes the mapping robot's own feet: a lidar map carries one-voxel
-    # spikes 0.2-0.3 m tall along the track where a leg was in view (the
-    # workspace's notes on dp's octomap name them). The planner tolerates them
-    # (its footprint-support rule lets 20 % of a disc be unobserved or odd),
-    # but a sim lidar that renders them makes TerrainLayer mark a lethal post
-    # on the planned path, and on dp MPPI stopped dead 0.3 m before one on
-    # the only route to the stairs (2026-10-23) — a thing the real robot never
-    # sees, because its lidar looks at the real floor. A real post wider than
-    # one voxel or standing next to anything of its height is kept.
-    # 0.1 (one voxel), not 0.2: a single stray return 10-15 cm over the floor
-    # makes a one-voxel post too, and its measured top is that return. On
-    # outdoor_1027 two of them at (13.65, 3.95) and (13.85, 3.55), ~15 cm over
-    # the floor, tripped PPO's front-left foot in 3 of 20 routine-job runs
-    # (2026-10-29); walked through at 0.8 m/s it fell 8 of 40 times with them
-    # and 0 of 40 without. One voxel more clips 3.2 k voxels on outdoor_1027
-    # and 6.3 k on dp, mostly tops of canopies and roofs; dp's ten fitted
-    # flights come out identical.
+    # A column standing at least this much over all eight neighbours is cut down
+    # to the highest of them (0 = off): the mapping robot's own feet and stray
+    # returns. The planner tolerates such posts but TerrainLayer marks them
+    # lethal, and MPPI stopped dead at one on dp. 0.1, not 0.2: posts of ~15 cm
+    # tripped PPO on outdoor_1027 (8 falls in 40 with them, 0 in 40 without).
     clip_spikes_above_neighbours_m: float = 0.1
-    # Erase occupied voxels inside the volume the MAPPING robot's body swept
-    # along `poses.txt`: a cylinder of this radius around each keyframe, from
-    # `track_clear_floor_margin_m` above that keyframe's ground (z - 0.481) to
-    # `track_clear_top_m` above its body. The robot was physically there, so
-    # nothing solid can be: what the map holds there is its own legs, or a
-    # person who walked beside it and survived clean_map. On dp a one-voxel
-    # thin "fence" 0.3-0.4 m tall spanned the corridor on the only route to
-    # the stairs; the planner's footprint rule tolerated it, TerrainLayer in
-    # the sim did not, and MPPI stopped dead (2026-10-23). The radius covers
-    # the legs' stance (feet at y = +-0.16) plus the track's own pose error:
-    # 0.22 left a 0.6 m gap in that fence and MPPI, following a path 0.1 m
-    # off the gap's centre, still touched the stubs. A wall the track passed
-    # close to loses at most a notch. On stairs the margin is measured from
-    # the HIGHEST ground among the keyframes within `track_clear_window` of
-    # this one, so the treads ahead of a climbing robot are never erased
-    # (with the margin from the current tread alone, dp's first flight was
-    # hollowed out along the track: a 0.2 m quantised riser 0.3 m ahead is
-    # exactly what the margin and radius reach). 0 = off.
+    # Erase voxels in the volume the mapping robot's body swept along poses.txt,
+    # a cylinder of this radius per keyframe (0 = off): the robot was there, so
+    # what the map holds is its legs or a passer-by. The radius is the stance
+    # (feet at y +-0.16) plus the track's error; 0.22 left stubs MPPI touched.
+    # The floor margin counts from the highest ground within `track_clear_window`
+    # keyframes, or the treads ahead on a flight are erased too.
     track_clear_radius_m: float = 0.30
     track_clear_floor_margin_m: float = 0.20
     track_clear_top_m: float = 0.30
     track_clear_window: int = 3  # keyframes each side (~0.5 m apart on dp) for the local ground
-    # The converse of the clearing: put a floor voxel under the mapping robot
-    # wherever the map has none. Within this radius of a keyframe, a column
-    # with no occupied voxel between 0.25 m below and 0.45 m above that
-    # keyframe's ground gets one whose top is that ground. The robot stood
-    # there, so there was floor under its stance; the lidar's -7 deg lower
-    # edge never sees the floor within ~4 m, and what it missed on a landing
-    # it crossed once stays a hole in the map. dp's first landing is such a
-    # hole along the planner's path (the planner infers those cells; the sim
-    # read them as a void and refused to step, 2026-10-23). A riser column
-    # ahead (top 0.2 m up) is inside the window and is left alone. 0 = off.
+    # The converse: within this radius of a keyframe, a column with no voxel
+    # from 0.25 m below to 0.45 m above its ground gets a floor there (0 = off).
+    # The lidar's -7 deg lower edge misses the floor within ~4 m, so a landing
+    # crossed once stays a hole the planner walks over (dp's first landing).
     track_floor_fill_radius_m: float = 0.30
     lidar_height_m: float = 0.481  # poses.txt is the IMU frame; ground = z - this
-    # Fill floor holes up to this many columns (0.1 m cells; 0 = off): a region
-    # of columns with no surface, enclosed on every side by floor within a
-    # 0.5 m height band, gets a floor voxel at the median height of the floor
-    # around it. They are what the lidar never saw — the blind cone under the
-    # mapper, under furniture — and dp's octomap holds 3965 of them, the same
-    # count before and after every step above (2539 single columns, ~1190 of
-    # 2-9, 118 of 10-24; 2026-10-23): seen as holes in the viewer, rays went
-    # through them, and a walking foot fits in anything over one column.
-    # Larger regions are left: dp's 40 of 1 m^2 and more include stairwells.
+    # Fill floor holes up to this many columns that are enclosed by floor within
+    # a 0.5 m height band, at its median height (0 = off): what the lidar never
+    # saw, 3965 of them on dp. Larger ones are left: they include stairwells.
     floor_hole_max_cells: int = 25
     # The planner's own hole fill (syncai_global_planner surface_map.cpp,
-    # holeFillPass, its SurfaceMapParams defaults): a column whose neighbours
-    # within this radius hold usable surfaces (no occupied voxel within
-    # body_clearance 0.6 m above) agreeing on a height within one step
-    # (max_step_height 0.17 -> 2 cells), from at least `min_support` of the
-    # disc and three of its four quadrants, and with nothing seen near that
-    # height, is floor; passes run it again on the result, so it closes a
-    # hole ~1.2 m across from the rim in. The planner plans over those cells
-    # (flagged inferred), so the sim must stand on them too: on outdoor_1027
-    # a 33-column hole next to the track (11, 4.2), past the enclosed-hole
-    # limit above, was "traversable" to the planner and the G23 stepped into
-    # it and fell (2026-10-27). Not mirrored: the planner's min_known_free_above
-    # (the world keeps no free voxels), which only refuses slab tops seen from
-    # below as support. 0 passes = off.
+    # holeFillPass, its SurfaceMapParams defaults; 0 passes = off). The planner
+    # plans over the floor it infers, so the sim must stand on it too: the G23
+    # stepped into such a hole on outdoor_1027 and fell. Not mirrored:
+    # min_known_free_above, as the world keeps no free voxels.
     planner_hole_fill_radius_m: float = 0.3
     planner_hole_fill_min_support: float = 0.5
     planner_hole_fill_passes: int = 2
@@ -150,8 +93,9 @@ class WorldOptions:
 # Bumped when the cache's contents change shape without an option changing
 # (2: the visual mesh's per-face directions, visual.py; 3: storeys; 4: the
 # track's one-voxel ridges cut, _cut_track_ridges; 5: the mesh's rectangles,
-# exposed_face_rects, for the picture's textures).
-CACHE_FORMAT = 5
+# exposed_face_rects, for the picture's textures; 6: only the rectangles, the
+# triangles made of them went).
+CACHE_FORMAT = 6
 
 
 @dataclass
@@ -166,8 +110,7 @@ class WorldStats:
     grid_mb: float
     bounds_min_m: list[float]
     bounds_max_m: list[float]
-    mesh_vertices: int
-    mesh_triangles: int
+    mesh_rects: int
     plates: int
     options: dict
     parse_s: float
@@ -177,17 +120,13 @@ class WorldStats:
 @dataclass
 class World:
     grid: VoxelGrid
-    mesh_vertices: np.ndarray  # (V, 3) float32, metres
-    mesh_faces: np.ndarray  # (F, 3) int32
     plates: np.ndarray  # (P, 6) int64 voxel boxes: x0 y0 z0 nx ny nz
     stats: WorldStats
-    mesh_dirs: np.ndarray  # (F,) int8, visual.DIRECTIONS
-    mesh_storeys: np.ndarray  # (F,) int8, 0 = the lowest storey
     storey_bounds: list[float]  # heights between storeys (storeys.py); [] = one
-    # The same faces as rectangles (exposed_face_rects), what site_tiles.py
-    # paints: (Q, 7) int32 and each rectangle's storey.
-    mesh_rects: np.ndarray = field(default_factory=lambda: np.zeros((0, 7), np.int32))
-    mesh_rect_storeys: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int8))
+    # The exposed faces as rectangles (exposed_face_rects), what site_tiles.py
+    # paints: (Q, 7) int32 and each rectangle's storey, 0 = the lowest.
+    mesh_rects: np.ndarray
+    mesh_rect_storeys: np.ndarray
 
     def plates_metres(self) -> tuple[np.ndarray, np.ndarray]:
         """(centre (P, 3), half-size (P, 3)) in metres."""
@@ -195,11 +134,6 @@ class World:
         lo = (self.plates[:, :3] - btree.TREE_MAX_VAL) * res
         size = self.plates[:, 3:6] * res
         return lo + size / 2.0, size / 2.0
-
-
-def _cache_key(bt_path: str) -> str:
-    st = os.stat(bt_path)
-    return f"{st.st_size}-{int(st.st_mtime)}"
 
 
 def column_floor_filter(voxels: np.ndarray, resolution: float, max_height_m: float) -> np.ndarray:
@@ -257,6 +191,16 @@ def read_track(map_dir: str) -> np.ndarray:
     return np.array(rows, dtype=np.float64) if rows else np.zeros((0, 3))
 
 
+def _disc_columns(radius_m: float, resolution: float) -> tuple[np.ndarray, np.ndarray]:
+    """(dx, dy) of the columns whose nearest point to an axis is within the radius."""
+    r = int(math.ceil(radius_m / resolution))
+    offs = np.arange(-r, r + 1)
+    ox, oy = np.meshgrid(offs, offs, indexing="ij")
+    near = np.maximum(np.abs(ox) - 0.5, 0.0) ** 2 + np.maximum(np.abs(oy) - 0.5, 0.0) ** 2
+    disc = near <= (radius_m / resolution) ** 2
+    return ox[disc], oy[disc]
+
+
 def clear_track_volume(voxels: np.ndarray, resolution: float, track: np.ndarray, radius_m: float,
                        floor_margin_m: float, top_m: float, lidar_height_m: float,
                        window: int = 3) -> np.ndarray:
@@ -270,18 +214,11 @@ def clear_track_volume(voxels: np.ndarray, resolution: float, track: np.ndarray,
     local_ground = np.array([grounds[max(0, k - window):k + window + 1].max()
                              for k in range(track.shape[0])])
     lo = voxels.min(axis=0)
-    size = voxels.max(axis=0) - lo + 1
-    grid = np.zeros(tuple(size.tolist()), dtype=bool)
+    grid = dense(voxels, lo, voxels.max(axis=0) + 1)
+    size = grid.shape
     idx = voxels - lo
-    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
     erase = np.zeros_like(grid)
-    r_cells = int(math.ceil(radius_m / resolution))
-    offs = np.arange(-r_cells, r_cells + 1)
-    ox, oy = np.meshgrid(offs, offs, indexing="ij")
-    # Column offsets whose nearest point to the axis is within the radius.
-    near = np.maximum(np.abs(ox) - 0.5, 0.0) ** 2 + np.maximum(np.abs(oy) - 0.5, 0.0) ** 2
-    disc = near <= (radius_m / resolution) ** 2
-    dx, dy = ox[disc], oy[disc]
+    dx, dy = _disc_columns(radius_m, resolution)
     origin = (lo - btree.TREE_MAX_VAL) * resolution  # metres of local index 0 (lower corner)
     for (x, y, z), ground in zip(track, local_ground):
         cx = int(math.floor((x - origin[0]) / resolution))
@@ -311,11 +248,11 @@ def _cut_track_ridges(grid: np.ndarray, track: np.ndarray, grounds: np.ndarray, 
     The floor margin above keeps what is shorter than a riser, which is what
     the stairs need and what lets a thin sliver up to ~0.2 m survive on a
     floor: dp's corridor fence at x -7.6 (y -15.1 .. -15.9) kept its lower
-    0.2-0.3 m, the kinematic base stepped it (its allowed step is 0.22) and the
-    walking robot fell on it in both directions (2026-10-24). A ridge is a
+    0.2-0.3 m, and the walking robot fell on it in both directions (2026-10-24). A ridge is a
     column whose top stands at least a voxel over both its x neighbours or
-    both its y neighbours, cut to the higher of those two: a sliver is one voxel thick, a step, a tread or a
-    wall is not (a terrace line of the tilted floor has one lower side only).
+    both its y neighbours, cut to the higher of those two: a sliver is one
+    voxel thick, a step, a tread or a wall is not (a terrace line of the
+    tilted floor has one lower side only).
     Flat means the keyframes within `window` have grounds within `flat_m`, so
     a flight is never touched."""
     nx, ny, nz = grid.shape
@@ -361,16 +298,9 @@ def fill_track_floor(voxels: np.ndarray, resolution: float, track: np.ndarray, r
     zmin_track = int(math.floor((track[:, 2].min() - lidar_height_m - btree.TREE_MAX_VAL * resolution)
                                 / resolution)) - 1 + btree.TREE_MAX_VAL
     lo[2] = min(lo[2], zmin_track)
-    size = hi - lo
-    grid = np.zeros(tuple(size.tolist()), dtype=bool)
-    idx = voxels - lo
-    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
-    r_cells = int(math.ceil(radius_m / resolution))
-    offs = np.arange(-r_cells, r_cells + 1)
-    ox, oy = np.meshgrid(offs, offs, indexing="ij")
-    near = np.maximum(np.abs(ox) - 0.5, 0.0) ** 2 + np.maximum(np.abs(oy) - 0.5, 0.0) ** 2
-    disc = near <= (radius_m / resolution) ** 2
-    dx, dy = ox[disc], oy[disc]
+    grid = dense(voxels, lo, hi)
+    size = grid.shape
+    dx, dy = _disc_columns(radius_m, resolution)
     origin = (lo - btree.TREE_MAX_VAL) * resolution
     added = set()
     for x, y, z in track:
@@ -404,10 +334,7 @@ def fill_floor_holes(voxels: np.ndarray, max_cells: int, band: int = 5, step: in
         return voxels
     v = voxels.astype(np.int64)
     lo = v.min(axis=0) - np.array([1, 1, 0])  # a free border: holes touching it are not enclosed
-    hi = v.max(axis=0) + np.array([2, 2, 1])
-    grid = np.zeros(tuple((hi - lo).tolist()), dtype=np.bool_)
-    idx = v - lo
-    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+    grid = dense(v, lo, v.max(axis=0) + np.array([2, 2, 1]))
     n0 = int(v.shape[0])
     for z0 in range(0, grid.shape[2], step):
         _fill_band(grid, z0, min(z0 + band, grid.shape[2]), max_cells)
@@ -473,10 +400,8 @@ def fill_planner_holes(voxels: np.ndarray, resolution: float, radius_m: float,
         return voxels
     v = voxels.astype(np.int64)
     lo = v.min(axis=0)
-    hi = v.max(axis=0) + np.array([1, 1, 1 + clearance_cells])  # air above the top surfaces
-    grid = np.zeros(tuple((hi - lo).tolist()), dtype=np.bool_)
-    idx = v - lo
-    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+    # Air above the top surfaces.
+    grid = dense(v, lo, v.max(axis=0) + np.array([1, 1, 1 + clearance_cells]))
     # The disc and its quadrants as discOffsets(radius, res, false) builds them.
     r = int(np.ceil(radius_m / resolution))
     disc = [(dx, dy) for dy in range(-r, r + 1) for dx in range(-r, r + 1)
@@ -580,10 +505,10 @@ def _planner_fill_pass(grid, usable, offs, need, step, clearance):
     return fills[:nf]
 
 
-def exposed_face_rects(voxels: np.ndarray, resolution: float) -> np.ndarray:
+def exposed_face_rects(voxels: np.ndarray) -> np.ndarray:
     """Every voxel face that borders empty space, with coplanar neighbours
     merged into rectangles: (Q, 7) int32 rows (axis, sign, b1, b2, plane, n1,
-    n2) — the face's normal axis and sign (visual.DIRECTIONS), the rectangle's
+    n2) — the face's normal axis and sign (1 / -1), the rectangle's
     lowest absolute voxel index along the two other axes (a1, a2: the axes
     other than `axis`, in order), the voxel's own index along `axis`, and the
     extents in voxels. `quad_corners` turns them into geometry; site_tiles.py
@@ -591,10 +516,7 @@ def exposed_face_rects(voxels: np.ndarray, resolution: float) -> np.ndarray:
     if voxels.shape[0] == 0:
         return np.zeros((0, 7), np.int32)
     lo = voxels.min(axis=0) - 1  # one voxel of padding so every face has a neighbour
-    hi = voxels.max(axis=0) + 2
-    grid = np.zeros(tuple((hi - lo).tolist()), dtype=bool)
-    idx = voxels - lo
-    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+    grid = dense(voxels, lo, voxels.max(axis=0) + 2)
 
     quads = []  # (axis, sign, rects (R, 6) in local voxel units)
     for axis in range(3):
@@ -676,44 +598,6 @@ def quad_corners(rects: np.ndarray, resolution: float) -> tuple[np.ndarray, np.n
     return corners, texels
 
 
-def rect_dirs(rects: np.ndarray) -> np.ndarray:
-    """(Q,) int8 visual.DIRECTIONS index of each rectangle."""
-    table = {d: k for k, d in enumerate(visual.DIRECTIONS)}
-    out = np.zeros(rects.shape[0], np.int8)
-    for (axis, sign), k in table.items():
-        out[(rects[:, 0] == axis) & (rects[:, 1] == sign)] = k
-    return out
-
-
-def exposed_face_mesh(voxels: np.ndarray, resolution: float
-                      ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Triangles of every voxel face that borders empty space, with coplanar
-    neighbours merged into rectangles (`exposed_face_rects`). Returns
-    (vertices (V, 3) float32 metres, faces (F, 3) int32 wound counter-clockwise
-    seen from outside, directions (F,) int8 indexing visual.DIRECTIONS).
-    Vertices are shared only between faces of one direction, so that
-    per-vertex normals stay flat (visual.py)."""
-    return _mesh_of_rects(exposed_face_rects(voxels, resolution), resolution)
-
-
-def _mesh_of_rects(rects: np.ndarray, resolution: float
-                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    if rects.shape[0] == 0:
-        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int32), np.zeros(0, np.int8)
-    corners, _ = quad_corners(rects, resolution)
-    v = corners.reshape(-1, 3)
-    quad_dir = rect_dirs(rects)
-    # Share vertices between neighbouring rectangles of one direction (a
-    # 7 M -> ~3 M reduction across all six).
-    key = np.round(v / (resolution * 0.5)).astype(np.int64)
-    key = np.concatenate([key, np.repeat(quad_dir, 4)[:, None].astype(np.int64)], axis=1)
-    uniq, inverse = np.unique(key, axis=0, return_inverse=True)
-    vertices = (uniq[:, :3] * (resolution * 0.5)).astype(np.float32)
-    q = inverse.reshape(-1, 4)
-    faces = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]).astype(np.int32)
-    return vertices, faces, np.concatenate([quad_dir, quad_dir])
-
-
 def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
                 log=print) -> World:
     """Load the cached world for `map_dir` or build it. `log` gets progress lines."""
@@ -722,8 +606,8 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
     if not os.path.isfile(bt_path):
         raise FileNotFoundError(f"{bt_path}: the map has no octomap.bt (clean_map --octomap 1)")
     os.makedirs(cache_dir, exist_ok=True)
-    key = _cache_key(bt_path)
-    name = os.path.basename(os.path.normpath(map_dir))
+    key = "-".join(map(str, stamp(bt_path)))
+    name = map_name(map_dir)
     stats_path = os.path.join(cache_dir, "world.json")
     data_path = os.path.join(cache_dir, f"world-{key}.npz")
 
@@ -735,11 +619,10 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
             z = np.load(data_path)
             stats = WorldStats(**{k: v for k, v in old.items() if k != "format"})
             grid = VoxelGrid(z["voxels"], float(z["resolution"]), opts.grid_z_clip_above_lowest_m)
-            log(f"[world] {name}: cached ({stats.voxels} voxels, {stats.mesh_triangles} tris, "
+            log(f"[world] {name}: cached ({stats.voxels} voxels, {stats.mesh_rects} rectangles, "
                 f"{stats.plates} plates)")
-            return World(grid, z["mesh_vertices"], z["mesh_faces"], z["plates"], stats,
-                         z["mesh_dirs"], z["mesh_storeys"], z["storey_bounds"].tolist(),
-                         mesh_rects=z["mesh_rects"], mesh_rect_storeys=z["mesh_rect_storeys"])
+            return World(grid, z["plates"], stats, z["storey_bounds"].tolist(),
+                         z["mesh_rects"], z["mesh_rect_storeys"])
 
     t0 = time.perf_counter()
     leaves_path = os.path.join(cache_dir, f"leaves-{key}.npz")
@@ -750,7 +633,7 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
         log(f"[world] {name}: reading {bt_path}")
         leaves = btree.read_occupied_leaves(bt_path)
         cubes, resolution = leaves.cubes, leaves.resolution
-        np.savez_compressed(leaves_path, cubes=cubes, resolution=resolution)
+        save_npz(leaves_path, compress=True, cubes=cubes, resolution=resolution)
     parse_s = time.perf_counter() - t0
 
     t1 = time.perf_counter()
@@ -793,7 +676,7 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
     grid = VoxelGrid(voxels, resolution, opts.grid_z_clip_above_lowest_m)
     kept = voxels[voxels[:, 2] <= grid.lo[2] + grid.grid.shape[2] - 1]
     bounds = storey_bounds(track[:, 2] - opts.lidar_height_m) if track.shape[0] else []
-    vertices, faces, dirs, storeys, n_visual, rects, rect_storeys = _storey_meshes(
+    rects, rect_storeys, n_visual = _storey_rects(
         kept, resolution, bounds, opts.visual_max_height_above_column_floor_m)
     log(f"[world] {name}: {kept.shape[0]} voxels, meshing {n_visual} for the viewer in "
         f"{len(bounds) + 1} storeys (bounds {[round(b, 2) for b in bounds]} m)")
@@ -808,12 +691,10 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
         grid_shape=[int(s) for s in grid.grid.shape], grid_mb=round(grid.grid.nbytes / 1e6, 1),
         bounds_min_m=[round(float(v), 3) for v in lo_m],
         bounds_max_m=[round(float(v), 3) for v in hi_m],
-        mesh_vertices=int(vertices.shape[0]), mesh_triangles=int(faces.shape[0]),
-        plates=int(plates.shape[0]), options=asdict(opts), parse_s=round(parse_s, 2),
-        build_s=round(build_s, 2),
+        mesh_rects=int(rects.shape[0]), plates=int(plates.shape[0]),
+        options=asdict(opts), parse_s=round(parse_s, 2), build_s=round(build_s, 2),
     )
-    np.savez(data_path, voxels=kept.astype(np.int32), resolution=resolution,
-             mesh_vertices=vertices, mesh_faces=faces, mesh_dirs=dirs, mesh_storeys=storeys,
+    save_npz(data_path, voxels=kept.astype(np.int32), resolution=resolution,
              storey_bounds=np.array(bounds, dtype=np.float64), plates=plates,
              mesh_rects=rects, mesh_rect_storeys=rect_storeys)
     with open(stats_path + ".tmp", "w") as f:
@@ -824,36 +705,27 @@ def build_world(map_dir: str, cache_dir: str, opts: WorldOptions | None = None,
     for old in glob.glob(os.path.join(cache_dir, "world-*.npz")):
         if os.path.abspath(old) != os.path.abspath(data_path):
             os.remove(old)
-    log(f"[world] {name}: built in {parse_s + build_s:.1f} s -> {stats.mesh_triangles} tris, "
+    log(f"[world] {name}: built in {parse_s + build_s:.1f} s -> {stats.mesh_rects} rectangles, "
         f"{stats.plates} plates, grid {stats.grid_shape} ({stats.grid_mb} MB)")
-    return World(grid, vertices, faces, plates, stats, dirs, storeys, bounds,
-                 mesh_rects=rects, mesh_rect_storeys=rect_storeys)
+    return World(grid, plates, stats, bounds, rects, rect_storeys)
 
 
-def _storey_meshes(voxels: np.ndarray, resolution: float, bounds: list[float], max_height_m: float):
-    """The visual mesh, storey by storey: each storey's voxels cut at
-    `max_height_m` over their column's lowest voxel in that storey, meshed on
-    their own. Returns (vertices, faces, dirs, storeys per face, voxel count,
-    rects (Q, 7), storeys per rect)."""
+def _storey_rects(voxels: np.ndarray, resolution: float, bounds: list[float], max_height_m: float
+                  ) -> tuple[np.ndarray, np.ndarray, int]:
+    """The picture's rectangles, storey by storey: each storey's voxels cut at
+    `max_height_m` over their column's lowest voxel in that storey. Returns
+    (rects (Q, 7), storey per rect, voxel count)."""
     z = (voxels[:, 2] - btree.TREE_MAX_VAL + 0.5) * resolution
     which = storey_of(z, bounds)
-    parts, offset, n_visual = [], 0, 0
-    for k in range(len(bounds) + 1):
-        vis = column_floor_filter(voxels[which == k], resolution, max_height_m)
-        n_visual += int(vis.shape[0])
-        rects = exposed_face_rects(vis, resolution)
-        v, f, d = _mesh_of_rects(rects, resolution)
-        parts.append((v, f + offset, d, np.full(f.shape[0], k, np.int8), rects,
-                      np.full(rects.shape[0], k, np.int8)))
-        offset += v.shape[0]
-    return (np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts]),
-            np.concatenate([p[2] for p in parts]), np.concatenate([p[3] for p in parts]), n_visual,
-            np.concatenate([p[4] for p in parts]), np.concatenate([p[5] for p in parts]))
+    parts = [column_floor_filter(voxels[which == k], resolution, max_height_m)
+             for k in range(len(bounds) + 1)]
+    rects = [exposed_face_rects(p) for p in parts]
+    storeys = np.repeat(np.arange(len(rects), dtype=np.int8), [r.shape[0] for r in rects])
+    return np.concatenate(rects), storeys, sum(p.shape[0] for p in parts)
 
 
 def default_cache_dir(map_dir: str) -> str:
-    name = os.path.basename(os.path.normpath(map_dir))
-    return os.path.join(REPO_DIR, "cache", name)
+    return os.path.join(REPO_DIR, "cache", map_name(map_dir))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -862,18 +734,10 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Build (or refresh) the cached world of a map")
     p.add_argument("map_dir", help="map/<name> directory holding octomap.bt")
     p.add_argument("--cache", default=None, help="cache directory (default cache/<name>)")
-    p.add_argument("--visual-max-height", type=float, default=0.0,
-                   help="viewer mesh: drop faces more than this above their column's floor (m)")
-    p.add_argument("--plate-min-voxels", type=int, default=16)
-    p.add_argument("--keep-spikes", action="store_true", help="do not clip one-column spikes")
     a = p.parse_args(argv)
-    opts = WorldOptions(visual_max_height_above_column_floor_m=a.visual_max_height,
-                        plate_min_voxels=a.plate_min_voxels,
-                        clip_spikes_above_neighbours_m=0.0 if a.keep_spikes else 0.2)
-    world = build_world(a.map_dir, a.cache or default_cache_dir(a.map_dir), opts)
+    # The sim's own options: a cache built with any other is rebuilt when the sim starts.
+    from syncai_sim.config import PARAM_DEFAULTS, world_options
+    world = build_world(a.map_dir, a.cache or default_cache_dir(a.map_dir),
+                        world_options(PARAM_DEFAULTS))
     print(json.dumps(asdict(world.stats), indent=2))
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

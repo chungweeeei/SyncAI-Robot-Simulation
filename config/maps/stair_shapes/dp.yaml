@@ -24,7 +24,7 @@ stairs:
     tread: 0.31
     riser: 0.13
 
-  # The middle U stair (config/stair_walks/dp.yaml, walk 0): flight 1 up
+  # The middle U stair (config/maps/stair_walks/dp.yaml, walk 0): flight 1 up
   # north at x 6.2, flight 2 up south at x 4.3. Fitted freely: 16 / 17
   # risers of 0.161 / 0.174 m on 0.295 / 0.300 m treads.
   - name: dp middle stair

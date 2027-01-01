@@ -3,7 +3,7 @@ browser viewer's "Lidar map" layer (viewer/web_view.py), with the points'
 intensity, which is what makes a lidar map legible — floor markings, signs,
 glass.
 
-The points are those the picture shows elsewhere (pcd.on_site: on the
+The points are those the picture shows elsewhere (`on_site`: on the
 cleaned voxels, under the per-storey ceiling cut), then a `voxel` grid keeps
 one averaged point per cell. 4 cm keeps 6.1 M on dp, 16 bytes each, more than
 a websocket hands a browser comfortably; 6 cm keeps 2.22 M on 1F and 1.46 M on
@@ -17,11 +17,42 @@ import os
 
 import numpy as np
 
-from syncai_sim.visuals.pcd import on_site, read_pcd
-from syncai_sim.world.storeys import storey_of
 from syncai_sim.world.build import World
+from syncai_sim.world.files import save_npz, stamp
+from syncai_sim.world.pcd import read_pcd
+from syncai_sim.world.storeys import storey_of
 
 FORMAT = 1
+
+
+def on_site(points: np.ndarray, world: World, max_height: float) -> np.ndarray:
+    """(N,) bool: the point's voxel or a face neighbour is occupied in the
+    cleaned grid, and it is at most `max_height` over its column's lowest voxel
+    within its storey (the viewer's ceiling cut, per storey)."""
+    g = world.grid
+    shape = np.array(g.grid.shape)
+    idx = np.floor((points - g.origin_m) / g.res).astype(np.int64)
+    inside = np.all((idx >= 1) & (idx < shape - 1), axis=1)
+    keep = np.zeros(points.shape[0], bool)
+    pts, idx = points[inside], idx[inside]
+    near = g.grid[idx[:, 0], idx[:, 1], idx[:, 2]].copy()
+    for axis in range(3):
+        for step in (-1, 1):
+            j = idx.copy()
+            j[:, axis] += step
+            near |= g.grid[j[:, 0], j[:, 1], j[:, 2]]
+    bounds = world.storey_bounds
+    which = storey_of(pts[:, 2], bounds)
+    cuts = [0] + [int(np.clip(np.floor((b - g.origin_m[2]) / g.res), 0, shape[2])) for b in bounds] \
+        + [int(shape[2])]
+    floor_z = np.full(pts.shape[0], np.inf)
+    for k in range(len(bounds) + 1):
+        band = g.grid[:, :, cuts[k]:cuts[k + 1]]
+        lowest = np.where(band.any(axis=2), np.argmax(band, axis=2) + cuts[k], shape[2])
+        sel = which == k
+        floor_z[sel] = g.origin_m[2] + lowest[idx[sel, 0], idx[sel, 1]] * g.res
+    keep[inside] = near & (pts[:, 2] <= floor_z + max_height)
+    return keep
 
 
 def thin(points: np.ndarray, values: np.ndarray, voxel: float) -> tuple[np.ndarray, np.ndarray]:
@@ -45,8 +76,7 @@ def load_or_build(map_dir: str, cache_dir: str, world: World, voxel: float = 0.0
     if not os.path.isfile(pcd_path):
         log(f"[map_cloud] {pcd_path} not found; no lidar map layer")
         return None
-    st = os.stat(pcd_path)
-    key = json.dumps({"format": FORMAT, "pcd": [st.st_size, int(st.st_mtime)],
+    key = json.dumps({"format": FORMAT, "pcd": stamp(pcd_path),
                       "world": world.stats.cache_key, "world_options": world.stats.options,
                       "storeys": world.storey_bounds, "voxel": voxel, "max_height": max_height},
                      sort_keys=True)
@@ -67,8 +97,5 @@ def load_or_build(map_dir: str, cache_dir: str, world: World, voxel: float = 0.0
         clouds[k] = np.concatenate([p, i[:, None]], axis=1).astype(np.float32)
     log(f"[map_cloud] {keep.size} points -> {int(keep.sum())} on the site -> "
         f"{ {k + 1: c.shape[0] for k, c in clouds.items()} } per storey at {voxel:g} m")
-    os.makedirs(cache_dir, exist_ok=True)
-    tmp = path + ".tmp.npz"
-    np.savez(tmp, key=key, **{f"s{k}": c for k, c in clouds.items()})
-    os.replace(tmp, path)
+    save_npz(path, key=key, **{f"s{k}": c for k, c in clouds.items()})
     return clouds

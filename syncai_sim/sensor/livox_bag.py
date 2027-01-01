@@ -1,11 +1,7 @@
 """Livox CustomMsg frames straight out of a rosbag2 sqlite file, and the scan
-pattern built from them — no ROS, no livox_ros_driver2 on the path.
-
-Why read the bag by hand: the sim's MID360 pattern (lidar.py) comes from a
-real recording of the robot's own lidar (the workspace's record/dp, the
-mapping run of dp), and the file that holds it is built on a Mac as well as in
-the container. rosbag2's sqlite3 storage is one table of CDR blobs, and
-CustomMsg is flat enough to parse with struct:
+pattern built from them (bag.py reads the file). The sim's MID360 pattern
+(lidar.py) comes from a real recording of the robot's own lidar: the
+workspace's record/dp, the mapping run of dp.
 
     livox_ros_driver2/msg/CustomMsg        livox_ros_driver2/msg/CustomPoint
       std_msgs/Header header                 uint32  offset_time   ns from timebase
@@ -15,9 +11,7 @@ CustomMsg is flat enough to parse with struct:
       uint8[3] rsvd                          uint8   line          laser 0..3
       CustomPoint[] points
 
-CDR (XCDR1, little endian): a 4-byte encapsulation header, then every
-primitive aligned to its own size counted from the end of that header, so
-`timebase` pads to 8 and each 19-byte point pads to a 20-byte stride.
+Each 19-byte point pads to a 20-byte stride.
 
 What the recording says about the MID360 (dp_0.db3, the first 60 frames,
 2026-10-26): frames every 99.9 ms of ~20 k samples (19 776-20 160) in packets
@@ -32,15 +26,14 @@ pattern does not repeat frame to frame, which is the property the sim wants.
 
 from __future__ import annotations
 
-import glob
+import itertools
 import json
-import os
-import re
-import sqlite3
-import struct
 from dataclasses import dataclass
 
 import numpy as np
+
+from syncai_sim.sensor.bag import CdrReader, iter_messages
+from syncai_sim.world.files import save_npz
 
 POINT_DTYPE = np.dtype([
     ("offset_time", "<u4"), ("x", "<f4"), ("y", "<f4"), ("z", "<f4"),
@@ -61,74 +54,31 @@ class LivoxFrame:
 
 
 def parse_custom_msg(blob: bytes) -> LivoxFrame:
-    """One CDR-serialised CustomMsg -> LivoxFrame (points view the blob's bytes)."""
-    b = bytes(blob)
-    off = 4  # encapsulation header; alignment counts from here
-    sec, nsec = struct.unpack_from("<iI", b, off)
-    off += 8
-    n = struct.unpack_from("<I", b, off)[0]
-    off += 4
-    frame_id = b[off:off + n - 1].decode()
-    off += n
-    off += (-(off - 4)) % 8
-    timebase = struct.unpack_from("<Q", b, off)[0]
-    off += 8
-    point_num = struct.unpack_from("<I", b, off)[0]
-    off += 4
-    lidar_id = b[off]
-    off += 4  # lidar_id + rsvd[3]
-    count = struct.unpack_from("<I", b, off)[0]
-    off += 4
-    need = off + count * POINT_STRIDE
-    if count != point_num or need - 1 > len(b):
+    """One CDR-serialised CustomMsg -> LivoxFrame."""
+    r = CdrReader(blob)
+    stamp, frame_id = r.header()
+    timebase = r.u64()
+    point_num = r.u32()
+    lidar_id = r.u8()
+    r.raw(3)  # rsvd
+    count = r.u32()
+    # The last point has no padding byte after it.
+    data = r.raw(count * POINT_STRIDE)
+    if count != point_num or len(data) < count * POINT_STRIDE - 1:
         raise ValueError(f"CustomMsg: {count} points declared, {point_num} point_num, "
-                         f"{len(b)} bytes")
-    # The last point has no padding byte after it: pad the buffer, not the parse.
-    buf = b[off:need - 1] + b"\0" if need > len(b) else b[off:need]
-    points = np.frombuffer(buf, dtype=POINT_DTYPE, count=count)
-    return LivoxFrame(stamp_s=sec + nsec * 1e-9, timebase_ns=int(timebase), frame_id=frame_id,
-                      lidar_id=int(lidar_id), points=points)
-
-
-def bag_files(bag: str) -> list[str]:
-    """The .db3 files of a rosbag2 directory in recording order (or the one
-    file given). The compressed copies (.db3.zstd) are not read: `zstd -d`
-    them first, as rosbag2 would."""
-    if os.path.isfile(bag):
-        return [bag]
-    files = glob.glob(os.path.join(bag, "*.db3"))
-    if not files:
-        raise FileNotFoundError(f"no .db3 under {bag} (only .zstd? decompress them first)")
-
-    def key(p):
-        m = re.search(r"_(\d+)\.db3$", p)
-        return int(m.group(1)) if m else 0
-    return sorted(files, key=key)
+                         f"{len(blob)} bytes")
+    points = np.frombuffer(data.ljust(count * POINT_STRIDE, b"\0"), dtype=POINT_DTYPE, count=count)
+    return LivoxFrame(stamp_s=stamp, timebase_ns=timebase, frame_id=frame_id,
+                      lidar_id=lidar_id, points=points)
 
 
 def iter_frames(bag: str, topic: str = "/robot01/livox/lidar", start: int = 0,
                 count: int | None = None):
     """Yield LivoxFrame for `topic`, in time order, skipping the first `start`
     and stopping after `count`."""
-    seen = 0
-    yielded = 0
-    for path in bag_files(bag):
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        try:
-            row = con.execute("SELECT id FROM topics WHERE name = ?", (topic,)).fetchone()
-            if row is None:
-                continue
-            cur = con.execute("SELECT data FROM messages WHERE topic_id = ? ORDER BY timestamp",
-                              (row[0],))
-            for (blob,) in cur:
-                if seen >= start:
-                    yield parse_custom_msg(blob)
-                    yielded += 1
-                    if count is not None and yielded >= count:
-                        return
-                seen += 1
-        finally:
-            con.close()
+    stop = None if count is None else start + count
+    for _, blob in itertools.islice(iter_messages(bag, topic), start, stop):
+        yield parse_custom_msg(blob)
 
 
 # --- the pattern -------------------------------------------------------------
@@ -229,6 +179,4 @@ def build_pattern(frames: list[LivoxFrame], max_gap: int = 3, source: str = "",
 
 
 def save_pattern(path: str, pattern: dict) -> None:
-    tmp = path + ".tmp.npz"
-    np.savez_compressed(tmp, **pattern)
-    os.replace(tmp, path)
+    save_npz(path, compress=True, **pattern)

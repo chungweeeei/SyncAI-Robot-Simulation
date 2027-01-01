@@ -2,8 +2,9 @@
 
 The URDF (`src/syncai_bringup/description/G23.urdf` in the workspace) is the
 single description of the robot — the real robot's TF tree comes from it —
-so the sim loads that file and nothing else: MuJoCo parses URDF natively. Two compiler switches are injected into the text first, because they
-cannot come from a URDF (`fusestatic="false"`, or the root link base_link is
+so the sim loads that file and nothing else: MuJoCo parses URDF natively. Two
+compiler switches are injected into the text first, because they cannot come
+from a URDF (`fusestatic="false"`, or the root link base_link is
 fused into the world and cannot be given a free joint; `discardvisual="false"`,
 or the STL meshes are dropped and only the collision primitives remain), with
 `meshdir` pointing at the URDF's directory so its `../meshes/*.STL` resolve.
@@ -30,11 +31,6 @@ sim needs:
 What else the body can be given — the vendor's trunk inertial, the vendor's
 contact parameters — is `RobotConfig`, each a knob with the sim of before as
 its default (config/params/sim_params.yaml sets the vendor's).
-
-Until 2026-11-13 there was also a rigid statue on a mocap weld, its legs
-baked at a standing angle, carried by rules (the `kinematic` locomotion);
-removed with the in-process policies when the sim became the controller's
-hardware only.
 """
 
 from __future__ import annotations
@@ -66,14 +62,13 @@ JOINT_ARMATURE = 0.01
 # the full peak (actuator/motors.py applies it every step) — and, on the joint, the
 # rotor's inertia through the gear (1.1e-4 kg m^2 * 6^2 / 6^2 / 9^2), dry
 # friction and viscous damping fitted so that the loss at top speed is
-# 0.81 / 0.81 / 0.92 Nm. `ideal` (the default) is the sim before 2026-10-26:
+# 0.81 / 0.81 / 0.92 Nm. `ideal` is the sim before 2026-10-26:
 # JOINT_ARMATURE everywhere, no friction, the URDF's effort as a flat clamp.
 J60_PEAK_TORQUE = (19.94, 19.94, 30.50)  # Nm
 J60_MAX_SPEED = (24.18, 24.18, 15.49)  # rad/s
 J60_ARMATURE = (1.1e-4 * 36, 1.1e-4 * 36, 1.1e-4 * 81)
 J60_FRICTIONLOSS = (0.40, 0.40, 0.45)  # Nm
 J60_DAMPING = ((0.81 - 0.40) / 24.6, (0.81 - 0.40) / 24.6, (0.92 - 0.45) / 15.5)  # Nm s/rad
-JOINT_KINDS = ("HipX", "HipY", "Knee")  # the suffix each joint name carries
 
 # The controller's joint order, matched by name to the URDF's joints: (FL, FR,
 # HL, HR) x (HipX, HipY, Knee), which is its (LF, RF, LR, RR) x (hip, thigh,
@@ -90,8 +85,7 @@ Q_DEFAULT = np.array([0.0, -0.65, 1.3] * 4, dtype=np.float32)
 # g2_deploy_rs's G23 MJCF (robot/g23/mjcf/g23_mjcf.xml), 9.368 kg against the
 # workspace URDF's 8.03 and a pitch inertia 2.5x the URDF's (0.1425 vs 0.058
 # kg m^2) — the URDF's base_link looks like the bare torso without the lidar
-# head and the computer. Which is the robot is to be weighed (findings.md 5:
-# the sim's stair falls are pitch swings); until then `urdf` is the default.
+# head and the computer. Which is the robot is still to be weighed.
 VENDOR_TRUNK_INERTIAL = {
     "pos": "0.023640945 0.001529477 0.033866753", "mass": "9.368",
     "fullinertia": "0.058025245 0.142509325 0.150322311 0 -0.014586129 0",
@@ -104,7 +98,6 @@ class RobotConfig:
     base_link: str = "base_link"
     lidar_body: str = "lidar_top"
     imu_body: str = "lidar_top_imu"
-    lidar_height: float = 0.481  # the planner's / controllers' value: imu frame over ground
     imu_site: str = "imu_site"  # the lidar's IMU, on imu_body
     base_imu_site: str = "base_imu"  # the body's IMU, on base_link
     # The body's physics (the constants above say what each is):
@@ -119,9 +112,8 @@ class RobotConfig:
     # Visual STLs decimated (open3d quadric) into this directory, each to
     # `mesh_decimation` of its triangles, never under `mesh_min_triangles`.
     # The URDF's meshes are 274 k triangles (body 100 k, each shank 27 k):
-    # 29 k look the same in the browser viewer (web_view.py sends them once
-    # as GLB) and cost the llvmpipe window of before ~50 ms a frame less
-    # (2026-10-24). Collision is primitives, so this is the picture only.
+    # 29 k look the same in the browser viewer, which is sent them once.
+    # Collision is primitives, so this is the picture only.
     # None = the URDF's files as they are.
     mesh_cache_dir: str | None = None
     mesh_decimation: float = 0.15
@@ -132,36 +124,11 @@ class RobotConfig:
 class RobotModel:
     mjcf: str  # the edited MJCF text, ready for MjSpec.from_string
     cfg: RobotConfig
-    base_to_lidar: np.ndarray  # 4x4, base_link -> lidar_top (URDF fixed joint)
-    base_to_imu: np.ndarray  # 4x4, base_link -> lidar_top_imu
     h_stand: float  # base_link origin height over the ground when standing
-
-    @property
-    def lidar_in_imu(self) -> np.ndarray:
-        """Translation of lidar_top in the lidar_top_imu frame (r_il is identity)."""
-        return (np.linalg.inv(self.base_to_imu) @ self.base_to_lidar)[:3, 3]
 
 
 def _fmt(v) -> str:
     return " ".join(f"{float(x):.6g}" for x in v)
-
-
-def _frame_of(model: mujoco.MjModel, body: str) -> np.ndarray:
-    """4x4 pose of a body in base_link, from the kinematic chain at qpos 0."""
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body)
-    base = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_link")
-    if bid < 0 or base < 0:
-        raise ValueError(f"URDF has no body {body!r} / base_link")
-
-    def T(i):
-        M = np.eye(4)
-        M[:3, :3] = data.xmat[i].reshape(3, 3)
-        M[:3, 3] = data.xpos[i]
-        return M
-
-    return np.linalg.inv(T(base)) @ T(bid)
 
 
 def load_robot(cfg: RobotConfig, log=print) -> RobotModel:
@@ -172,8 +139,6 @@ def load_robot(cfg: RobotConfig, log=print) -> RobotModel:
               f'meshdir="{meshdir}" balanceinertia="true"/></mujoco>')
     urdf = re.sub(r"(<robot\b[^>]*>)", r"\1" + inject, urdf, count=1)
     model = mujoco.MjModel.from_xml_string(urdf)
-    base_to_lidar = _frame_of(model, cfg.lidar_body)
-    base_to_imu = _frame_of(model, cfg.imu_body)
 
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "robot.xml")
@@ -185,19 +150,18 @@ def load_robot(cfg: RobotConfig, log=print) -> RobotModel:
     worldbody = root.find("worldbody")
     base = next(b for b in worldbody.iter("body") if b.get("name") == cfg.base_link)
     ET.SubElement(base, "freejoint", name="base_free")
-    return _articulated(root, base, cfg, base_to_lidar, base_to_imu)
+    return _articulated(root, base, cfg)
 
 
 def joint_kind(name: str) -> int:
     """0 HipX, 1 HipY, 2 Knee, by the suffix the URDF's joint names carry."""
-    for k, suffix in enumerate(JOINT_KINDS):
+    for k, suffix in enumerate(JOINTS):
         if suffix in name:
             return k
-    raise ValueError(f"joint {name!r} is none of {JOINT_KINDS}")
+    raise ValueError(f"joint {name!r} is none of {JOINTS}")
 
 
-def _articulated(root: ET.Element, base: ET.Element, cfg: RobotConfig,
-                 base_to_lidar: np.ndarray, base_to_imu: np.ndarray) -> RobotModel:
+def _articulated(root: ET.Element, base: ET.Element, cfg: RobotConfig) -> RobotModel:
     if cfg.motor_model not in ("ideal", "j60"):
         raise ValueError(f"motor_model {cfg.motor_model!r}: ideal | j60")
     if cfg.trunk_inertial not in ("urdf", "vendor"):
@@ -267,8 +231,7 @@ def _articulated(root: ET.Element, base: ET.Element, cfg: RobotConfig,
     if not bottoms:
         raise ValueError("URDF has no *_FOOT sphere to stand on")
     h_stand = float(data.xpos[1][2] - min(bottoms))
-    return RobotModel(mjcf=mjcf, cfg=cfg, base_to_lidar=base_to_lidar, base_to_imu=base_to_imu,
-                      h_stand=h_stand)
+    return RobotModel(mjcf=mjcf, cfg=cfg, h_stand=h_stand)
 
 
 def _use_decimated_meshes(root: ET.Element, meshdir: str, cfg: RobotConfig, log) -> None:
@@ -304,7 +267,3 @@ def _use_decimated_meshes(root: ET.Element, meshdir: str, cfg: RobotConfig, log)
             o3d.io.write_triangle_mesh(out, m)
             log(f"[robot] {os.path.basename(src_path)}: {n} -> {len(m.triangles)} triangles")
         mesh.set("file", out)
-
-
-def default_urdf(workspace: str) -> str:
-    return os.path.join(workspace, "src", "syncai_bringup", "description", "G23.urdf")

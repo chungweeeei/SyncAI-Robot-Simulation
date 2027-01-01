@@ -12,10 +12,10 @@ Each is written as a mapped site is, so the sim reads it the same way
 viewer), `map.pcd` (the surface's true heights, which surface_heights.py
 puts under the feet) and `poses.txt` (a mapping track on the level floor).
 What a mapped site keeps in this repository is written here too, from the
-same numbers: the ramps' boxes (`config/ramps/<name>.yaml`), the floors'
-friction (`config/friction/<name>.yaml`, terrains/friction.py), and the
-stair's walk and tape measure (`config/stair_walks/stairs15.yaml`,
-`config/stair_shapes/stairs15.yaml`), so its flights are fitted to
+same numbers: the ramps' boxes (`config/maps/ramps/<name>.yaml`), the floors'
+friction (`config/maps/friction/<name>.yaml`, terrains/friction.py), and the
+stair's walk and tape measure (`config/maps/stair_walks/stairs15.yaml`,
+`config/maps/stair_shapes/stairs15.yaml`), so its flights are fitted to
 0.15 m risers and built as boxes (terrains/stairs.py). The spawn is in
 `config/params/scenes/<name>.yaml`.
 
@@ -190,7 +190,7 @@ def slope() -> Scene:
 
 
 def ramp_boxes():
-    """(name, box, band) per lane for config/ramps/slope.yaml."""
+    """(name, box, band) per lane for config/maps/ramps/slope.yaml."""
     out = []
     for name, a, yl, yr in slope_lanes():
         end = RAMP_START + 2 * ramp_length(a) + RAMP_TOP
@@ -221,7 +221,7 @@ def friction() -> Scene:
 
 
 def friction_zones():
-    """(name, box, friction) per lane for config/friction/friction.yaml."""
+    """(name, box, friction) per lane for config/maps/friction/friction.yaml."""
     return [(f"friction {mu:g} lane", [FRICTION_X[0], FRICTION_X[1], yr, yl], mu)
             for mu, yl, yr in friction_lanes()]
 
@@ -266,7 +266,7 @@ def course() -> Scene:
 
 
 def course_ramp_boxes():
-    """(name, box, band) per hill for config/ramps/course.yaml."""
+    """(name, box, band) per hill for config/maps/ramps/course.yaml."""
     return [(f"course {name}", [round(hill_x(start, up, down)[0] - 0.3, 2),
                                 round(hill_x(start, up, down)[3] + 0.3, 2),
                                 -COURSE_HALF_W, COURSE_HALF_W], [-0.1, RAMP_RISE + 0.1])
@@ -274,7 +274,7 @@ def course_ramp_boxes():
 
 
 def course_zones():
-    """(name, box, friction) for config/friction/course.yaml: the strips, and
+    """(name, box, friction) for config/maps/friction/course.yaml: the strips, and
     the way up of every hill that has a friction of its own."""
     zones = [(f"course {name}", [x0, x1, -COURSE_HALF_W, COURSE_HALF_W], mu)
              for name, x0, x1, mu in COURSE_STRIPS]
@@ -321,7 +321,7 @@ def stairs15() -> Scene:
 
 
 def stair_walk():
-    """The walk up and down the stair's middle (config/stair_walks/stairs15.yaml):
+    """The walk up and down the stair's middle (config/maps/stair_walks/stairs15.yaml):
     level a metre either side of each flight, the ground a line over it."""
     up0, top0, down0, end = stair_x()
     top = RISERS * RISER
@@ -385,14 +385,14 @@ def _shift_y(box, dy):
 
 
 def all_ramp_boxes():
-    """config/ramps/all.yaml: the slope's lanes and the course's hills in their bays."""
+    """config/maps/ramps/all.yaml: the slope's lanes and the course's hills in their bays."""
     return ([(f"all {n}", _shift_y(b, _bay_dy("slope")), band) for n, b, band in ramp_boxes()]
             + [(f"all {n}", _shift_y(b, _bay_dy("course")), band)
                for n, b, band in course_ramp_boxes()])
 
 
 def all_zones():
-    """config/friction/all.yaml: the friction lanes and the course's floors in their bays."""
+    """config/maps/friction/all.yaml: the friction lanes and the course's floors in their bays."""
     return ([(f"all {n}", _shift_y(b, _bay_dy("friction")), mu) for n, b, mu in friction_zones()]
             + [(f"all {n}", _shift_y(b, _bay_dy("course")), mu) for n, b, mu in course_zones()])
 
@@ -425,7 +425,7 @@ def points(s: Scene) -> np.ndarray:
 
 def write_pcd(path: str, pts: np.ndarray) -> None:
     """Binary x y z intensity, float32: what Point-LIO / clean_map write and
-    visuals/pcd.read_pcd reads."""
+    world/pcd.read_pcd reads."""
     data = np.concatenate([pts, np.full((pts.shape[0], 1), 50.0, np.float32)], axis=1)
     n = pts.shape[0]
     header = ("# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\nFIELDS x y z intensity\n"
@@ -465,7 +465,7 @@ def config_files() -> dict[str, str]:
         return text
 
     ramps = ramps_file(
-        "# The slope scene's lanes (config/ramps/dp.yaml says what a ramp box does):\n"
+        "# The slope scene's lanes (config/maps/ramps/dp.yaml says what a ramp box does):\n"
         "# the band holds the floor, the ramp and the platform, not the walls.", ramp_boxes())
     def walk_file(name: str, dy: float) -> str:
         text = head + ("# The stair is never climbed by the mapping track (poses.txt stays on the\n"
@@ -485,26 +485,26 @@ def config_files() -> dict[str, str]:
                        f"    tread: {_num(TREAD)}\n    riser: {_num(RISER)}\n")
 
     walk, shape = walk_file("stairs15", 0.0), shape_file("stairs15", 0.0)
-    out = {"config/ramps/slope.yaml": ramps, "config/stair_walks/stairs15.yaml": walk,
-           "config/stair_shapes/stairs15.yaml": shape,
-           "config/ramps/course.yaml": ramps_file(
+    out = {"config/maps/ramps/slope.yaml": ramps, "config/maps/stair_walks/stairs15.yaml": walk,
+           "config/maps/stair_shapes/stairs15.yaml": shape,
+           "config/maps/ramps/course.yaml": ramps_file(
                "# The course scene's hills: the band holds the floor, the ramps and the platforms.",
                course_ramp_boxes()),
-           "config/friction/friction.yaml": friction_file(
+           "config/maps/friction/friction.yaml": friction_file(
                "# The friction scene's lanes (syncai_sim/terrains/friction.py says what a zone does):\n"
                "# box is x0, x1, y0, y1; elsewhere the floor is the feet's own friction.",
                friction_zones()),
-           "config/friction/course.yaml": friction_file(
+           "config/maps/friction/course.yaml": friction_file(
                "# The course scene's strips of floor, and the way up its slippery hill.",
                course_zones()),
-           "config/ramps/all.yaml": ramps_file(
+           "config/maps/ramps/all.yaml": ramps_file(
                "# The all scene's ramps: the slope's lanes and the course's hills, in their bays.",
                all_ramp_boxes()),
-           "config/friction/all.yaml": friction_file(
+           "config/maps/friction/all.yaml": friction_file(
                "# The all scene's floors: the friction lanes and the course's, in their bays.",
                all_zones()),
-           "config/stair_walks/all.yaml": walk_file("all stairs15", _bay_dy("stairs15")),
-           "config/stair_shapes/all.yaml": shape_file("all stairs15", _bay_dy("stairs15"))}
+           "config/maps/stair_walks/all.yaml": walk_file("all stairs15", _bay_dy("stairs15")),
+           "config/maps/stair_shapes/all.yaml": shape_file("all stairs15", _bay_dy("stairs15"))}
     for name, make in SCENES.items():
         s = make()
         x, y, z, yaw = s.spawn

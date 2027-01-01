@@ -3,17 +3,16 @@
 What the sim is made of, one subpackage per layer, and what crosses between
 them. The rule that organises it: **the voxel grid is the truth, MuJoCo is the
 robot, the props and the feet's floor, the browser is the picture, and the
-joints are commanded by a controller process** at the other end of a UDP
-link, whose RL or MPC decides. The sim is the robot's hardware: it decides
-no motion of its own (since 2026-11-13; before, it could walk the robot's
-ONNX policies in-process or carry a rigid statue by rules).
+joints are commanded by a controller process** at the other end of the
+robot's CAN buses, whose RL or MPC decides. The sim is the robot's hardware: it
+decides no motion of its own.
 
 ```
    map/<name>/octomap.bt, map.pcd, poses.txt, the mapping bag
           │
           ▼
    world/        octomap -> VoxelGrid: the TRUTH for lidar rays, the ground
-   (truth)       under the robot, whether the trunk is blocked (numba)
+   (truth)       under the robot (numba)
           │
           ├──────────────► visuals/   tiles, the intensity shading, the
           │                (picture)  photo look — drawn by the host's
@@ -47,7 +46,7 @@ ONNX policies in-process or carry a rigid statue by rules).
                ▼                                       │ JointCommand
    locomotion/hardware_link.py   every step's record out, the controller's
                      command in with `joint_link: udp` (the stand-in; the
-                     robot's controller comes in over CAN, below)
+                     robot's controllers come in over CAN, below)
                │
    locomotion/can_link.py   `joint_link: can`: the same joints as J60 motors on
                      four SocketCAN buses, one per leg, as on the robot — the
@@ -58,6 +57,8 @@ ONNX policies in-process or carry a rigid statue by rules).
                      Yesense, frames streamed on a pseudo-terminal
    sensor/bms_link.py     `bms_link: can`: the pack's BMS on can0, asked and
                      answering; the charge falls with what the joints draw
+   sensor/livox_link.py   `lidar_link: livox`: each scan and the lidar's IMU as
+                     a MID360 sends them, to the workspace's Livox driver
                │
    driver/udp_driver.py   the bench's MODE / AXES lines to the
                      controller's command port as ASCII
@@ -68,7 +69,7 @@ ONNX policies in-process or carry a rigid statue by rules).
    __main__.py       viewer/web_view.py + teleport.py
    (the main loop:   (the browser; the panel's teleport)
     wall clock, the
-    UDP links)
+    links)
 ```
 
 ## One physics tick
@@ -92,10 +93,9 @@ cmd_vel never reaches the body: it goes to the controller (its own
 `syncai_ctl`, or the bench's AXES through driver/udp_driver.py), which turns
 it into joint commands.
 
-Everything the sim tells the outside goes over UDP or, as the robot's own
-devices, SocketCAN (`joint_link: can`, `bms_link: can`) and a serial port
-(`imu_link: serial`) (removed 2026-11-03: the ROS node, the nav
-session and the image's ROS base).
+Everything the sim tells the outside goes over UDP (the state datagram, the
+Livox protocol) or, as the robot's own devices, SocketCAN (`joint_link: can`,
+`bms_link: can`) and a serial port (`imu_link: serial`).
 
 ## What a controller needs from the sim, and why
 
@@ -120,34 +120,9 @@ one state datagram per physics step and takes a command datagram back.
 Two things the link does that a motor driver would not: a **watchdog**
 (100 ms without a command → damping, kp 0 / kd 2, logged once), so a dead
 controller does not leave its last torque on the joints; and a **short
-catch-up burst** (`max_catch_up_s`, 8 ms), so a late loop never
-hands the controller a quarter second of states while its command stays
-the same.
+catch-up burst** (`max_catch_up_s`, 8 ms), so a late loop does not
+flood the controller with states.
 
-## Running it
-
-```bash
-# the sim as the robot (the joints on CAN, the IMU, the BMS, the lidar): no
-# controller, so the motors are never enabled
-python3 -m syncai_sim
-
-# no controller process: the stand-in's PD stands the robot through the CAN buses
-python3 /home/syncrobotic/sim/scripts/controller_bench.py --fake-controller --seconds 5
-
-# the same on this UDP link, the joint commands in on 20001:
-python3 /home/syncrobotic/sim/scripts/controller_bench.py \
-    -p joint_link:=udp -p imu_link:=none -p bms_link:=none --fake-controller --seconds 5
-```
-
-The defaults (config/params/sim_params.yaml) set the body the way a
-controller's own development simulation models it (the J60 envelope, the
-vendor trunk and contact, 1 kHz, the hand-computed torque) so that what a
-controller sees here is what it would see there; every value says why.
-
-## What is next
-
-The robot's controller drives the sim through its real hardware layer since
-2026-11-14 (the CAN buses, the IMU's serial port; README, "The robot's
-controller in its own container"), so this link's command half has no
-consumer but the stand-in; its state datagram is what the benches read.
-Not run yet: the controller's MPC (`MODE M`) on the sim.
+The robot's controllers drive the joints over CAN, so this link's command half
+has no user but the stand-in; its state datagram is what the benches read. How to
+run either is in README, "Running".

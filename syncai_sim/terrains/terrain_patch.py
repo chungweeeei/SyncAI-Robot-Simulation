@@ -1,57 +1,34 @@
 """The feet's ground: a patch of the voxel grid, as MuJoCo boxes, around the robot.
 
-A walking robot needs the site to be solid under its feet and against its
-legs, and the voxel grid is the site (CLAUDE.md, rule 2). MuJoCo cannot take
-the grid whole: dp is 1.6 M voxels, and its own mesh collision is a convex
-hull. So it gets a fixed pool of voxel-sized boxes (`scene.py`, one mocap body
-each: a mocap pose is the input MuJoCo reads every step, the supported way to
-move geometry at run time) and this module moves them onto the voxels in a box
-around the robot, rebuilding when the base has moved `refresh_dist` from where
-the patch was centred. A foot is at most ~0.45 m from the base, so a 0.8 m
-half-width with a 0.15 m refresh leaves the next foothold covered before it is
-reached.
+MuJoCo cannot take the grid whole (dp is 1.6 M voxels, and its mesh collision is
+a convex hull), so it gets a fixed pool of voxel-sized boxes (scene.py, one mocap
+body each: the supported way to move geometry at run time). This module moves them
+onto the voxels around the robot whenever the base has moved `refresh_dist`. A foot
+is at most ~0.45 m from the base, so `half_xy` 0.8 m covers the next foothold
+before it is reached.
 
-The grid is what a lidar saw — surfaces — and two of its gaps are footholds a
-real robot never meets, so the patch closes them before choosing boxes:
+The grid is what a lidar saw, surfaces only, and has gaps a real robot never
+meets. They are closed first:
 
-* **Hollow steps.** A mapped stair tread is one voxel thick with nothing under
-  it (the planner CLI's synthetic flight: floor top 0.0, the first tread the
-  voxel 0.1-0.2, air between). A foot pushed into the riser at floor height
-  slides under the tread's lip and wedges there; HimLoco stood at the first
-  riser for 12 s that way, where it climbs the same flight built of solid
-  boxes (scratch harness, 2026-10-23). So a column is filled from each
-  surface down to the lowest surface of its four neighbours, when that is at
-  most `solid_step` lower. A riser becomes a wall; a table top, a bench or
-  a ceiling more than `solid_step` above what is beside it stays open.
-* **One-voxel slots** in the ground under the body: a column whose top is
-  lower than both its neighbours along x, or both along y, is raised to the
-  lower of the two (at most `solid_step`). dp's first flight has a whole row
-  of them across the stairs at y -11.3 (top 0.2 between treads at 0.5 and
-  0.6: a tread the lidar never saw); HimLoco put a foot in it and stood
-  nose-up at 40 deg (2026-10-23). The ground is the highest voxel below the
-  base, so a ceiling or a tread overhead never counts.
+* **Hollow steps.** A mapped tread is one voxel thick with nothing under it, and a
+  foot pushed into the riser wedges under its lip (HimLoco stood there for 12 s).
+  A column is filled from each surface down to the lowest surface of its four
+  neighbours, when that is at most `solid_step` lower; a table top stays open.
+* **One-voxel slots** in the ground under the body: a column lower than both its
+  neighbours along x, or along y, is raised to the lower of the two, by at most
+  `solid_step`. dp's first flight has a row of them, a tread the lidar never saw.
 * **One-column holes,** per height layer: a free voxel with at least
-  `fill_min_neighbours` of its eight neighbours occupied is filled. A mapped
-  floor has them where nothing was ever seen (VoxelGrid.ground_under bridges
-  the same holes for the base); a 0.022 m foot would drop into a 0.1 m hole
-  the planner steps over.
+  `fill_min_neighbours` of its eight neighbours occupied is filled. The foot is a
+  sphere of 0.022 m radius and would drop in.
 
-Then the occupied voxels with at least one free face-neighbour (an interior
-voxel can never be touched) in the height band from `below` under the base to
-`above` over it become boxes, nearest first. A box that is the top of its
-column stands with its top at the surface's measured height inside the voxel
-(surface_heights.py: the median of map.pcd's points there; without points,
-the median of its neighbours'; with none of those either, the voxel's middle),
-not at the voxel's top: the grid rounds a flat
-but tilted floor into a strip of 0.1 m blocks every ~13 m, and PPO fell on one
-four times out of four. Without map.pcd the tops are the voxel tops, the
-height `VoxelGrid.ground_under` calls the ground. The boxes are
-2 mm smaller than a voxel so that neighbours' bounding boxes do not touch (no
-broadphase pairs between them); a 0.044 m foot does not notice the seam.
+Then the voxels with a free face-neighbour, from `below` under the base to `above`
+over it, become boxes, nearest first. The top of a column stands at the surface's
+measured height (surface_heights.py says why), the voxel's middle where that is
+unknown, the voxel's top without map.pcd. The boxes are 2 mm smaller than a voxel
+so that neighbours make no broadphase pairs; a foot does not notice the seam.
 
-The fitted flights are not built here: a box per column puts every riser on
-the column grid, so stairs.py makes them fixed boxes, and the `regions` it
-returns are left out of the patch.
+The fitted flights are stairs.py's fixed boxes; the `regions` it returns are left
+out of the patch.
 """
 
 from __future__ import annotations
@@ -86,7 +63,6 @@ class TerrainPatch:
         # (R, 6) x0 x1 y0 y1 z0 z1: left out, the fixed stairs stand there (stairs.py)
         self.regions = np.zeros((0, 6)) if regions is None else np.asarray(regions, np.float64)
         self.centre: np.ndarray | None = None
-        self.n_used = 0
         self.truncated = 0  # rebuilds that had more boxes than the pool
 
     def due(self, base_pos: np.ndarray) -> bool:
@@ -150,9 +126,7 @@ class TerrainPatch:
             self.truncated += 1
         centres = centres[np.argsort(d)[:c.capacity]]
         self.centre = np.array([x, y, z])
-        self.n_used = int(centres.shape[0])
         return centres
-
 
     def _tops(self, idx: np.ndarray, voxel_tops: np.ndarray) -> np.ndarray:
         """Measured tops for surface cells; the median of the measured

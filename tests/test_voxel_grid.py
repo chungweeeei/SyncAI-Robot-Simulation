@@ -104,19 +104,6 @@ def test_ground_under_bridges_a_one_column_hole_and_a_rail_post():
     assert math.isnan(g2.ground_under(1.55, 1.55, 0.0))
 
 
-def test_disc_blocked_by_wall_not_by_step():
-    g = make_room()
-    # Radius 0.25: at x = 4.8 the disc reaches 5.05, into the wall column [5.0, 5.1).
-    assert g.disc_blocked(4.8, 3.0, 0.0, 0.25, 0.17, 0.1, 0.6)
-    assert g.disc_blocked(4.76, 3.0, 0.0, 0.25, 0.17, 0.1, 0.6)  # touches at 5.01
-    assert not g.disc_blocked(4.74, 3.0, 0.0, 0.25, 0.17, 0.1, 0.6)
-    assert not g.disc_blocked(4.5, 3.0, 0.0, 0.25, 0.17, 0.1, 0.6)
-    # The 0.2 m step is a riser taller than 0.17: blocked at flat policy's allowance,
-    # not when 0.3 m steps are allowed.
-    assert g.disc_blocked(6.9, 3.0, 0.0, 0.25, 0.17, 0.1, 0.6)
-    assert not g.disc_blocked(6.9, 3.0, 0.0, 0.25, 0.3, 0.1, 0.6)
-
-
 def test_ground_under_sees_through_a_tread_hole_but_takes_a_real_step():
     # A tread at 0.6 m with one cell missing; the step below (0.4 m) shows through.
     lower = _grid(range(ORG, ORG + 10), range(ORG, ORG + 10), [ORG + 3])  # top 0.4

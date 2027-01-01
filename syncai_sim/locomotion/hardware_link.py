@@ -1,11 +1,11 @@
 """The hardware link: the twelve joints handed to a controller process over UDP.
 
-The sim is the robot's hardware as a controller sees
-it — motors that close a PD on the command they are sent, an IMU, joint
-encoders, and (what hardware does not have) the base's ground truth and
-foot contacts. The controller is another process: SyncAI-Robot-Control's
-`--backend sim`, whose RL or LMA (MPC) state runs unchanged against this.
-The protocol is this module's, and this docstring plus
+The sim is the robot's hardware as a controller sees it — motors that close a
+PD on the command they are sent, an IMU, joint encoders, and (what hardware
+does not have) the base's ground truth and foot contacts. The state goes out
+whatever the joints' link; the commands are read only with `joint_link: udp`,
+which the stand-in below speaks (the robot's controllers use CAN,
+can_link.py). The protocol is this module's, and this docstring plus
 tests/test_hardware_link.py are its specification.
 
 Two datagram types, both little-endian float32 with no header:

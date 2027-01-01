@@ -15,14 +15,13 @@ What matters to the navigation stack and is therefore modelled:
   scripts/lidar_pattern.py from the workspace's record/dp with
   livox_bag.py, which also says what the recording showed); `random` draws
   fresh pseudo-random directions each scan, uniform in azimuth and in
-  sin(elevation), the sim before 2026-10-26 and the fallback without the
-  pattern file. Both keep the property that matters most — no two scans
+  sin(elevation). Both keep the property that matters most — no two scans
   sample the same spots — but only the recorded one has the MID360's
   rosette: four lasers sweeping smoothly (1.2 deg a sample), dense along the
   sweep and sparse across it, which is what the stack's plane fits and
   TerrainLayer's cells actually see.
-* **Time within the scan.** Every sample has a firing time (the recording's
-  `offset_time`; evenly spaced for `random`), and the simulator casts each
+* **Time within the scan.** Every sample has a firing time (its slot in the recorded
+  frame; evenly spaced for `random`), and the simulator casts each
   ray from where the lidar was at that time (`rays_along_motion`): walking at
   0.4 m/s the sensor moves 4 cm during a scan and turning at 1 rad/s 5.7 deg,
   which smears the pattern over the world the way it does on the robot. The
@@ -33,7 +32,7 @@ What matters to the navigation stack and is therefore modelled:
 
 What is not: intensity (a constant 100; the recording's reflectivity has a
 median of 18 and nothing in the stack reads it), multi-return, rain / glass.
-Dynamic props live in MuJoCo and are cast separately by the node, which keeps
+Dynamic props live in MuJoCo and are cast separately by the simulator, which keeps
 the nearer of the two hits per ray.
 
 Frames: directions are generated in the lidar's own frame (`lidar_top`, x
@@ -97,7 +96,6 @@ class LidarPattern:
         ks = np.arange(self.n_frames)
         self._start = np.searchsorted(frame, ks)
         self._end = np.searchsorted(frame, ks, side="right")
-        self.frame_period_s = float(self.meta["frame_period_s"])
 
     def frame(self, k: int) -> tuple[np.ndarray, np.ndarray]:
         """(dirs (N, 3), t (N,) seconds from the frame's start) of frame k."""
@@ -141,19 +139,14 @@ class LidarModel:
         return dirs, np.minimum(t, np.nextafter(period, 0.0))
 
     def returns(self, dirs_world: np.ndarray, dist: np.ndarray,
-                pts_world: np.ndarray) -> np.ndarray:
+                pts_world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Apply the blind zone, the reach and the range noise.
 
         dist: distance along each ray (-1 = no hit); pts_world: the return
-        points (see VoxelGrid.cast). Returns the (K, 3) world points of the
-        rays that produced a return, noise added along the ray."""
-        return self.returns_masked(dirs_world, dist, pts_world)[1]
-
-    def returns_masked(self, dirs_world: np.ndarray, dist: np.ndarray,
-                       pts_world: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """`returns`, with the (N,) mask of the rays that produced them: a
-        Livox packet carries every ray fired, a miss included, in firing order
-        (sensor/livox_link.py)."""
+        points (see VoxelGrid.cast). Returns the (N,) mask of the rays that
+        produced a return (a Livox packet carries the misses too,
+        sensor/livox_link.py) and their (K, 3) world points, noise added
+        along the ray."""
         ok = (dist >= self.cfg.min_range) & (dist <= self.cfg.max_range)
         pts = pts_world[ok]
         if self.cfg.range_noise_sigma > 0:
@@ -197,8 +190,3 @@ def in_firing_frame(poses: np.ndarray, t: np.ndarray, dt: float,
     T = poses[firing_step(t, dt, poses.shape[0])]
     rel = pts_world - T[:, :3, 3]
     return np.einsum("nji,nj->ni", T[:, :3, :3], rel)
-
-
-def rotate_rows(R: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """Rotate (N, 3) row vectors by the 3x3 matrix R."""
-    return v @ R.T

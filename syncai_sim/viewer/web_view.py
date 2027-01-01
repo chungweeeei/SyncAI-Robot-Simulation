@@ -1,9 +1,8 @@
 """The browser viewer: the sim's picture drawn by the host's GPU.
 
 Nothing renders in the container. A viser server (a websocket plus a
-bundled three.js client) hands the browser the site once — every tile of
-the visual mesh as a GLB with vertex colours, the height ramp visual.py
-defines — and the robot's decimated STLs once, then only poses: the robot's
+bundled three.js client) hands the browser the site once — its tiles as
+textured GLBs (visuals/site_tiles.py) — and the robot's decimated STLs once, then only poses: the robot's
 bodies and the props at `VIEW_HZ`, the last lidar scan as a point cloud,
 the terrain boxes under the feet when asked. The browser draws it all at
 its own frame rate with the host's GPU, orbits and zooms itself, and follows
@@ -15,13 +14,9 @@ drives nothing: the controller is driven from its own `syncai_ctl teleop`.
 It shows what the sim itself is made of — which tiles exist, what the feet
 stand on, where the rays went, the lidar map per storey.
 
-Until 2026-10-26 the picture was a GLFW window of our own on the container's
-Xvnc display, Mesa's llvmpipe behind it, served by noVNC: ten frames a
-second of the site at best, no shadows, the far tiles cut, three cores busy
-(README, "Decisions worth knowing"). The main loop's contract is what that
-window had: `rate_hz`, `is_running`, `sync`, `show_scan`, `close`. The site
-tiles are exported in a background thread so the sim starts at once; a
-browser that connects before they are in sees them arrive.
+The main loop uses `rate_hz`, `is_running`, `sync`, `show_scan` and `close`.
+The site tiles are exported in a background thread so the sim starts at once;
+a browser that connects before they are in sees them arrive.
 """
 
 from __future__ import annotations
@@ -34,8 +29,8 @@ import mujoco
 import numpy as np
 
 from syncai_sim.scene import scene as sc
-from syncai_sim.visuals import visual
-from syncai_sim.visuals.site_tiles import SITES
+from syncai_sim.visuals import site_tiles, visual
+from syncai_sim.world.storeys import storey_of
 
 VIEW_HZ = 20.0  # poses to the browser per second: a state copy is ~0.3 ms, 20 keep the gait fluid
 TERRAIN_HZ = 2.0  # the terrain boxes, when shown
@@ -89,7 +84,7 @@ class WebView:
         self.server = viser.ViserServer(host=host, port=port, verbose=False)
         self.server.scene.set_up_direction("+z")
         self._light()
-        self._d = mujoco.MjData(sim.model)  # the render copy, state only (viewer.py)
+        self._d = mujoco.MjData(sim.model)  # the render copy, state only
         self._spec = mujoco.mjtState.mjSTATE_INTEGRATION
         self._state = np.empty(mujoco.mj_stateSize(sim.model, self._spec))
         self._lock = threading.Lock()
@@ -181,8 +176,6 @@ class WebView:
         """Replace the site's tiles with `mode`'s (site_tiles.SITES)
         in the panel's look (ramp / photo; site_tiles.py builds a set once
         and caches it)."""
-        from syncai_sim.visuals import site_tiles
-
         world = getattr(self.sim, "world", None)
         if world is None:
             return
@@ -205,7 +198,7 @@ class WebView:
                 for tile in tiles:
                     handle = self.server.scene.add_glb(
                         tile.name, tile.glb, cast_shadow=False,
-                        visible=self._shown is None or tile.storey in self._shown)
+                        visible=self._visible(tile.storey))
                     self._site.setdefault(tile.storey, []).append(handle)
             self.log(f"[web] site ({mode}, {look}): {len(tiles)} tiles, "
                      f"{sum(t.triangles for t in tiles) / 1e6:.1f} M triangles sent in "
@@ -279,17 +272,17 @@ class WebView:
             rgb = (np.stack([0.35 + 0.65 * grey] * 3, axis=1) * 255).astype(np.uint8)
             self._map[k] = self.server.scene.add_point_cloud(
                 f"/map/s{k}", c[:, :3], colors=rgb, point_size=MAP_POINT_M, point_shape="circle",
-                visible=self._shown is None or k in self._shown)
+                visible=self._visible(k))
 
     # -- the GUI --------------------------------------------------------------------
     def _gui(self) -> None:
         gui = self.server.gui
-        n = len(self.sim.info.storey_bounds) + 1
-        self._storey_modes = ["auto"] + [f"{k + 1}F" for k in range(n)] + ["all"]
+        self._n_storeys = len(self.sim.info.storey_bounds) + 1
+        self._storey_modes = ["auto"] + [f"{k + 1}F" for k in range(self._n_storeys)] + ["all"]
         self._storeys = gui.add_dropdown("Storeys", self._storey_modes, initial_value="auto",
                                          hint="auto: the robot's storey and those below it")
         self._site_mode = gui.add_dropdown(
-            "Site", list(SITES),
+            "Site", list(site_tiles.SITES),
             initial_value=getattr(self.sim.cfg, "visual_mesh", "voxels"),
             hint="voxels: what the sim senses; mesh: the model the site was made "
                  "from (site.glb), where it has one")
@@ -297,7 +290,7 @@ class WebView:
         self._look = gui.add_dropdown(
             "Look", list(visual.LOOKS), initial_value=getattr(self.sim.cfg, "visual_look", "ramp"),
             hint="ramp: colour by height, shaded by the lidar's intensity; photo: the colour the "
-                 "mapping run's camera saw (config/colour/<map>.npz, scripts/colour_map.py), "
+                 "mapping run's camera saw (config/maps/colour/<map>.npz, scripts/colour_map.py), "
                  "grey where it never looked")
 
         @self._site_mode.on_update
@@ -337,20 +330,21 @@ class WebView:
             if self._map_cloud.value and not self._map:
                 threading.Thread(target=self._load_map, daemon=True, name="web-map").start()
             for k, h in self._map.items():
-                h.visible = self._map_cloud.value and (self._shown is None or k in self._shown)
+                h.visible = self._map_cloud.value and self._visible(k)
 
         if self.teleport is None:
             return
         home = gui.add_button("Teleport to the spawn", hint="back on the spawn, standing")
         home.on_click(lambda _e: self.teleport.home())
 
+    def _visible(self, storey: int) -> bool:
+        return self._shown is None or storey in self._shown
+
     def _wanted(self) -> set[int]:
-        n = len(self.sim.info.storey_bounds) + 1
         name = self._storeys.value
         if name == "all":
-            return set(range(n))
+            return set(range(self._n_storeys))
         if name == "auto":
-            from syncai_sim.world.storeys import storey_of
             here = int(storey_of(self.sim.state.z_ground, self.sim.info.storey_bounds))
             return set(range(here + 1))
         return {self._storey_modes.index(name) - 1}
@@ -373,11 +367,8 @@ class WebView:
             joints = f"can cmds {sum(st['can']['commands'])}  timeouts {st['can']['timeouts']}"
         else:
             joints = f"link cmds {st['link']['commands']}  trips {st['link']['watchdog_trips']}"
-        rt = ""
-        if hasattr(self.sim, "realtime"):
-            rt = f"realtime x{self.sim.realtime:.2f}  "
         self._status.content = (
-            f"**t** {st['sim_time']:.1f} s  {rt}  \n"
+            f"**t** {st['sim_time']:.1f} s  \n"
             f"xy ({st['x']:.2f}, {st['y']:.2f}) yaw {math.degrees(st['yaw']):.0f}° "
             f"ground z {st['z_ground']:.2f} pitch {math.degrees(st['pitch']):.1f}°  \n"
             f"{joints}  "

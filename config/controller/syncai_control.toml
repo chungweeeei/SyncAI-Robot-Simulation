@@ -40,3 +40,12 @@ force_confirm = false
 base_state = "kf"
 # The controller's cppad-cache volume: the generated model code survives a new container.
 cppad_cache_root = "../.cache"
+
+# The RL policies, entered from standing with `syncai_ctl ppo` / `himloco`. The files are not
+# in git (the controller's policy/README.md); a missing one stops the controller at startup:
+# delete its table to run without it.
+[controllers.ppo]
+policy = "../policy/ppo/policy7.onnx"
+
+[controllers.himloco]
+policy = "../policy/himloco/policy_1027.onnx"

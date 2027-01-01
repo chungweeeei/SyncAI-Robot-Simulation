@@ -5,8 +5,7 @@
 # hardware link to a controller process, the robot's motors, BMS and IMU), all
 # of them the kernel's and Python's own, so nothing here needs ROS: the
 # image is the Python packages in requirements.txt on the distribution the
-# robot runs (22.04, Python 3.10 — ruff.toml's py310). Until 2026-11-03 it was
-# FROM the workspace's ROS image, for the nav session it ran; that is gone.
+# robot runs (22.04, Python 3.10 — ruff.toml's py310).
 #
 # No display, no GPU, no rendering in here: the picture is the browser viewer
 # (syncai_sim/viewer/web_view.py, viser), a websocket the host's browser draws

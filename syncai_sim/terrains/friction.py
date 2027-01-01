@@ -1,7 +1,7 @@
 """Floors that grip differently: per map, boxes of floor with their own
 sliding friction, for walking a controller over wet tiles or ice.
 
-`config/friction/<map>.yaml` lists them:
+`config/maps/friction/<map>.yaml` lists them:
 
     zones:
       - name: wet tiles
@@ -35,28 +35,23 @@ import os
 import numpy as np
 
 from syncai_sim import REPO_DIR
+from syncai_sim.world.files import map_name, read_map_yaml
 
-FRICTION_DIR = os.path.join(REPO_DIR, "config", "friction")
+FRICTION_DIR = os.path.join(REPO_DIR, "config", "maps", "friction")
 
 Zone = tuple[str, tuple[float, float, float, float], float]
 
 
 def zones_path(map_dir: str, friction_dir: str = FRICTION_DIR) -> str:
     """The map's zones file, named after the map's folder as its ramps are."""
-    return os.path.join(friction_dir, os.path.basename(os.path.normpath(map_dir)) + ".yaml")
+    return os.path.join(friction_dir, map_name(map_dir) + ".yaml")
 
 
 def read_zones(path: str) -> list[Zone]:
     """(name, (x0, x1, y0, y1), sliding friction) per zone of a file (module
     docstring); [] without one."""
-    if not os.path.isfile(path):
-        return []
-    import yaml
-
-    with open(path) as f:
-        spec = yaml.safe_load(f) or {}
     zones = []
-    for z in spec.get("zones", []):
+    for z in read_map_yaml(path).get("zones", []):
         box = tuple(float(v) for v in z["box"])
         mu = float(z["friction"])
         if len(box) != 4 or box[0] >= box[1] or box[2] >= box[3]:

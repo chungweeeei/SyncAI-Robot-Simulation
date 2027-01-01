@@ -1,62 +1,36 @@
 """The fitted flights as fixed boxes: one solid step per tread, where the feet meet them.
 
-surface_heights.py fits every flight the mapping track climbed (or a stair walk
-crosses) as a staircase
-of equal risers on equal treads, but terrain_patch.py builds the feet's ground
-from 0.1 m voxel boxes, each with the fitted height at its column's centre.
-That keeps the risers (0.163-0.174 m on dp) and rounds every riser's position
-to the column grid: the treads come out 0.20 or 0.30 m deep, in a pattern
-that follows where the risers fall in their columns, where the building's are
-0.22-0.255 and all alike (flight 1: 0.20 / 0.20 / 0.30 / 0.20 / 0.30 for a
-fitted 0.240; measured on the patch, 2026-10-25). HimLoco then meets a
-different tread at every step, and a nosing up to 0.1 m from where it is.
+surface_heights.py fits every flight as equal risers on equal treads, but
+terrain_patch.py's boxes are 0.1 m columns, which round each riser's position to
+the grid: a fitted 0.240 m tread comes out as 0.20 / 0.20 / 0.30 ... (dp's
+flight 1), a different one at every step. So each fit becomes static boxes in
+the scene: a slab up to the first riser, one box per tread, a slab after the last
+riser, each `UNDER` thicker than its step so that no riser has a gap.
 
-So each fit becomes boxes, static geoms built into the scene: a slab of the
-floor from the column holding the first riser up to it, one box per tread
-(fitted depth, from riser to riser), and a slab from the last riser to the end
-of its column; each box is the step's own height plus `UNDER` thick, so every
-riser face is whole and nothing hangs under a flight into the one below. The
-patch leaves its voxels out of each box's own columns, from the box's bottom
-to `ABOVE` over its top (`regions`, terrain_patch.py) -- one region per box,
-not one per flight: a flight-wide band from the lowest box to the top took
-the floor under the flight's high end with it, and on dp's middle stair,
-whose underside is open floor, the planner routed under flight 1 and the
-robot fell through (2026-10-26). The boxes also stay put: the patch re-deals
-its pool as the robot walks, these never move.
+The patch leaves its voxels out of each box's own columns (`regions`). One region
+per box, not one per flight: a flight-wide band also took the floor under the
+flight's high end, and the robot fell through it (dp's middle stair, 2026-10-26).
 
-How wide: the fit replaced the surface `FLIGHT_HALF_WIDTH` (0.6 m) either side
-of the track's line, and dp's flights are 1.4-1.6 m. Here each side grows a
-column at a time while the column still looks like the flight -- an occupied
-voxel within a step of the tread's height and nothing over it from
-`CLEAR_LOW` to `CLEAR_HIGH` (a wall or a handrail) -- at most `MAX_HALF_WIDTH`.
-A flight whose own line fails that test is left to the voxels. On a stair
-walk's flight (surface_heights.read_stair_walks) a column with no voxel near
-the tread at all also counts, as long as it is clear above: those stairs were
-never walked, so the lidar saw them only from afar, and dp's north stair has
-no voxel at the tread in a third of its columns (the floor 2 m under it
-shows through; the boxes were 0.2 m wide). The walk was drawn down a stair
-someone looked at, and the walls either side still stop the growth. A track
-flight keeps the strict test: the well between a U stair's flights is just
-such a column.
+How wide: each side grows a column at a time, up to `MAX_HALF_WIDTH`, while the
+column has a voxel near the tread's height and is clear above it (`CLEAR_LOW` to
+`CLEAR_HIGH`: a wall or a handrail stops it). A flight whose own line fails is
+left to the voxels. On a stair walk's flight a column with no voxel near the tread
+counts too, if clear above: the lidar saw those stairs only from afar. A track
+flight keeps the strict test, because the well of a U stair is such a column.
 
-Where the top: the slab past the last riser ends at its column's edge and the
-voxels take over, but a fit need not end where the map's flight does. A
-measured stair (surface_heights.py) holds the tape's tread, and dp's west
-flights then end a tread short of their points: 7 risers on 0.27 m where the
-points pick 8 on 0.24, the map's last step 0.2-0.3 m past the fit's. That
-step, 0.1-0.3 m under the fitted top, was a pit between the top slab and the
-landing; HimLoco put a hind foot in it, stood nose-up and tipped over the
-posture check (scratch harness, 2 of 20 climbs, 2026-11-09). So the top slab
-runs on over the columns past it while one of them is a pit under the top
-and none rises over it (the landing, or a wall), at most `RUNOUT_MAX`.
+Where the top: a measured stair's fit can end a tread short of the map's flight,
+which left a pit before the landing that HimLoco tipped over in (2 of 20 climbs,
+2026-11-09). So the top slab runs on over pits until something rises over it, at
+most `RUNOUT_MAX`.
 
-The lidar, the planner and the kinematic base still read the voxels
-(CLAUDE.md, rule 2): these boxes are what the feet touch, nothing else.
+The lidar and the planner still read the voxels (CLAUDE.md, rule 2): these boxes
+are what the feet touch, nothing else.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
@@ -78,21 +52,31 @@ class StairBoxes:
     widths: list[tuple[float, float]]  # per flight kept, metres either side of its line
 
 
+def _column(occ: np.ndarray, origin: np.ndarray, res: float, f, u: float, c: float
+            ) -> np.ndarray | None:
+    """The voxel column at `u` along the flight and `c` across it; None off the grid."""
+    p = [0.0, 0.0]
+    p[f.axis], p[1 - f.axis] = f.sign * u, c
+    ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
+    return occ[ix, iy] if 0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1] else None
+
+
+def _z_index(occ: np.ndarray, origin: np.ndarray, res: float, z: float) -> int:
+    return int(np.clip(np.floor((z - origin[2]) / res), 0, occ.shape[2]))
+
+
 def _column_ok(occ: np.ndarray, origin: np.ndarray, res: float, f, c: float) -> bool:
     """The column at `c` across the flight looks like the flight at most of its treads
     (on a stair walk's flight, an unseen tread counts: module docstring)."""
-    unseen_ok = getattr(f, "walk", -1) >= 0
+    unseen_ok = f.walk >= 0
+    z = partial(_z_index, occ, origin, res)
     hits = 0
     for k in range(f.n - 1):
         u = f.u0 + (k + 0.5) * f.tread
         h = f.bottom + f.riser * (k + 1)
-        p = [0.0, 0.0]
-        p[f.axis], p[1 - f.axis] = f.sign * u, c
-        ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
-        if not (0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1]):
+        col = _column(occ, origin, res, f, u, c)
+        if col is None:
             continue
-        col = occ[ix, iy]
-        z = lambda v: int(np.clip(np.floor((v - origin[2]) / res), 0, occ.shape[2]))  # noqa: E731
         step = col[z(h - STEP_BELOW):z(h) + 1].any()
         clear = not col[z(h + CLEAR_LOW):z(h + CLEAR_HIGH) + 1].any()
         hits += bool((step or unseen_ok) and clear)
@@ -107,18 +91,15 @@ def _top_runout(occ: np.ndarray, origin: np.ndarray, res: float, f, lo: float, h
     RUNOUT_DEPTH) and none steps up over it (a voxel up to CLEAR_LOW over the
     top), at most RUNOUT_MAX. Higher up is a handrail or a wall, not the floor:
     the rail of dp's west well stands 0.7 m over the second flight's top."""
-    z = lambda v: int(np.clip(np.floor((v - origin[2]) / res), 0, occ.shape[2]))  # noqa: E731
+    z = partial(_z_index, occ, origin, res)
     ext = 0.0
     while ext + res <= RUNOUT_MAX + 1e-9:
         u = u_end + ext + 0.5 * res
         pit = False
         for c in np.arange(lo + 0.5 * res, hi, res):
-            p = [0.0, 0.0]
-            p[f.axis], p[1 - f.axis] = f.sign * u, c
-            ix, iy = (int(np.floor((p[i] - origin[i]) / res)) for i in range(2))
-            if not (0 <= ix < occ.shape[0] and 0 <= iy < occ.shape[1]):
+            col = _column(occ, origin, res, f, u, c)
+            if col is None:
                 continue
-            col = occ[ix, iy]
             if col[z(top + RUNOUT_LIP):z(top + CLEAR_LOW) + 1].any():
                 return ext  # a step up: the landing, the flight has ended
             below = np.nonzero(col[z(top - RUNOUT_DEPTH):z(top + RUNOUT_LIP)])[0]

@@ -193,8 +193,8 @@ def bake_light(bpy, picture) -> None:
     triangle shrunk and lifted 2 mm so that no corner is inside its neighbour."""
     me = picture.data
     n = len(me.polygons)
-    corners, normals = np.empty(n * 9, np.float32), np.empty(n * 3, np.float32)
     vertices, index = np.empty(len(me.vertices) * 3, np.float32), np.empty(n * 3, np.int32)
+    normals = np.empty(n * 3, np.float32)
     me.vertices.foreach_get("co", vertices)
     me.loops.foreach_get("vertex_index", index)
     me.polygons.foreach_get("normal", normals)

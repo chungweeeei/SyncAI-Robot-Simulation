@@ -24,7 +24,7 @@ def test_a_map_without_a_file_has_no_zones(tmp_path):
 
 def test_the_file_is_named_after_the_maps_folder():
     assert fr.zones_path("/maps/dp/", "/cfg") == "/cfg/dp.yaml"
-    assert fr.zones_path("/home/sim/scenes/course").endswith("config/friction/course.yaml")
+    assert fr.zones_path("/home/sim/scenes/course").endswith("config/maps/friction/course.yaml")
 
 
 def test_zones_are_read_with_their_box_and_friction(tmp_path):

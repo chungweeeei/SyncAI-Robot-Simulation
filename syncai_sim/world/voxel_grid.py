@@ -1,9 +1,9 @@
-"""The site as a dense voxel grid, and the three queries the sim asks of it.
+"""The site as a dense voxel grid, and the two queries the sim asks of it.
 
-This is the sim's ground truth for *sensing and footing*: the lidar's rays, the
-ground under the robot and whether the trunk is blocked are all answered here,
-on the very voxels `octomap.bt` holds. MuJoCo gets a visual copy (`scene.py`)
-and the props, but never decides any of these three.
+This is the sim's ground truth for *sensing and footing*: the lidar's rays and
+the ground under the robot are answered here,
+on the very voxels `octomap.bt` holds. MuJoCo has the robot, the props and
+the boxes under the feet (`terrains/`), and answers none of these.
 
 Why not MuJoCo for the rays: `mj_multiRay` scales linearly with the number of
 box geoms (dp's 360 k boxes: seconds per scan) and, against the same site as a
@@ -32,6 +32,44 @@ import numpy as np
 from syncai_sim.world.btree import TREE_MAX_VAL
 
 
+def dense(voxels: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """The bool array over [lo, hi) with `voxels` (M, 3), indices in it, set."""
+    grid = np.zeros(tuple((hi - lo).tolist()), dtype=np.bool_)
+    idx = voxels - lo
+    grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+    return grid
+
+
+# A value per voxel is kept as a table: sorted linear keys and their values
+# (the measured floor, the intensities, the colours).
+
+def linear(idx: np.ndarray, shape: tuple[int, int, int]) -> np.ndarray:
+    """(N,) keys of grid indices (N, 3); -1 outside the grid."""
+    idx = np.asarray(idx, dtype=np.int64)
+    inside = np.all((idx >= 0) & (idx < np.array(shape)), axis=1)
+    return np.where(inside, (idx[:, 0] * shape[1] + idx[:, 1]) * shape[2] + idx[:, 2], -1)
+
+
+def table_lookup(keys: np.ndarray, values: np.ndarray, lin: np.ndarray) -> np.ndarray:
+    """float32 `values` ((K,) or (K, C)) at `linear`'s keys; NaN where the table has none."""
+    out = np.full((lin.shape[0], *values.shape[1:]), np.nan, dtype=np.float32)
+    if keys.shape[0] == 0:
+        return out
+    pos = np.minimum(np.searchsorted(keys, lin), keys.shape[0] - 1)
+    hit = keys[pos] == lin
+    out[hit] = values[pos[hit]]
+    return out
+
+
+def median_per_key(keys: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(unique keys, sorted; the median of each one's values)."""
+    order = np.lexsort((values, keys))
+    k, v = keys[order], values[order]
+    starts = np.flatnonzero(np.concatenate(([True], k[1:] != k[:-1])))
+    counts = np.diff(np.concatenate((starts, [k.shape[0]])))
+    return k[starts], v[starts + counts // 2]
+
+
 class VoxelGrid:
     def __init__(self, voxels: np.ndarray, resolution: float, z_clip_above_lowest_m: float = 12.0):
         """voxels: (M, 3) absolute OcTree voxel indices (btree.cubes_to_voxels)."""
@@ -44,22 +82,13 @@ class VoxelGrid:
         self.res = float(resolution)
         self.lo = v.min(axis=0)
         hi = v.max(axis=0) + 1
-        self.grid = np.zeros(tuple((hi - self.lo).tolist()), dtype=np.bool_)
-        idx = v - self.lo
-        self.grid[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+        self.grid = dense(v, self.lo, hi)
         self.origin_m = ((self.lo - TREE_MAX_VAL) * self.res).astype(np.float64)
         self.n_voxels = int(v.shape[0])
 
     # -- geometry helpers ------------------------------------------------------
-    @property
-    def shape(self) -> tuple[int, int, int]:
-        return self.grid.shape  # type: ignore[return-value]
-
     def bounds_m(self) -> tuple[np.ndarray, np.ndarray]:
         return self.origin_m.copy(), self.origin_m + np.array(self.grid.shape) * self.res
-
-    def index_of(self, p_m) -> np.ndarray:
-        return np.floor((np.asarray(p_m, dtype=np.float64) - self.origin_m) / self.res).astype(np.int64)
 
     # -- queries ---------------------------------------------------------------
     def cast(self, origin_m, dirs: np.ndarray, max_range: float) -> tuple[np.ndarray, np.ndarray]:
@@ -108,15 +137,6 @@ class VoxelGrid:
         only when the whole 3 x 3 patch is empty (off the map, a real void)."""
         return _ground_under_patch(self.grid, self.origin_m, self.res, x, y, z_hint, search_up,
                                    search_down)
-
-    def disc_blocked(self, cx: float, cy: float, z_ground: float, radius: float,
-                     allowed_step: float, z_lo: float, z_hi: float) -> bool:
-        """True if the body disc of `radius` at (cx, cy) standing on `z_ground`
-        meets an obstacle: a column whose own ground rises more than
-        `allowed_step` above z_ground, or any occupied voxel whose centre lies
-        in (z_ground + z_lo, z_ground + z_hi] — the trunk's height band."""
-        return bool(_disc_blocked(self.grid, self.origin_m, self.res, cx, cy, z_ground, radius,
-                                  allowed_step, z_lo, z_hi))
 
 
 # --- numba kernels -----------------------------------------------------------
@@ -232,43 +252,3 @@ def _ground_under_patch(grid, origin, res, x, y, z_hint, search_up, search_down)
                     best_d = d
                     best = gn
     return best
-
-
-@nb.njit(cache=True)
-def _disc_blocked(grid, origin, res, cx, cy, z_ground, radius, allowed_step, z_lo, z_hi):
-    nx, ny, nz = grid.shape
-    r_cells = int(math.ceil(radius / res))
-    icx = int(math.floor((cx - origin[0]) / res))
-    icy = int(math.floor((cy - origin[1]) / res))
-    # Occupied voxel CENTRES in (z_ground + z_lo, z_ground + z_hi] block.
-    iz_lo = int(math.floor((z_ground + z_lo - origin[2]) / res - 0.5)) + 1
-    iz_hi = int(math.floor((z_ground + z_hi - origin[2]) / res - 0.5))
-    if iz_lo < 0:
-        iz_lo = 0
-    if iz_hi >= nz:
-        iz_hi = nz - 1
-    top_limit = z_ground + allowed_step + 1e-6  # 0.2 - 0.0 > 0.2 in floats otherwise
-    r2 = radius * radius
-    for ix in range(icx - r_cells, icx + r_cells + 1):
-        if ix < 0 or ix >= nx:
-            continue
-        for iy in range(icy - r_cells, icy + r_cells + 1):
-            if iy < 0 or iy >= ny:
-                continue
-            # Does the column's footprint touch the disc? Nearest point of the
-            # cell square to the disc centre, not the cell centre: a wall whose
-            # cell centre is just outside the radius still stands in the body.
-            x0 = origin[0] + ix * res
-            y0 = origin[1] + iy * res
-            qx = cx if x0 <= cx <= x0 + res else (x0 if cx < x0 else x0 + res)
-            qy = cy if y0 <= cy <= y0 + res else (y0 if cy < y0 else y0 + res)
-            ddx = qx - cx
-            ddy = qy - cy
-            if ddx * ddx + ddy * ddy > r2:
-                continue
-            for iz in range(iz_lo, iz_hi + 1):
-                if grid[ix, iy, iz]:
-                    top = origin[2] + (iz + 1) * res
-                    if top > top_limit:
-                        return True
-    return False

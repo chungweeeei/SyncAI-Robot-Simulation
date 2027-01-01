@@ -1,12 +1,12 @@
-# Generated per map by `python3 -m syncai_sim.world` (MJCF + stats); rebuilt
-# from <map>/octomap.bt whenever that file changes, so never committed.
+# Per-map build products (the voxel world, the compiled scene, the browser's
+# tiles), rebuilt from the map whenever it changes, so never committed.
 cache/
 
 # Bench reports (scripts/controller_bench.py: log/bench/<name>.jsonl).
 log/
 
 # The link to the IMU's pseudo-terminal, shared with the controller's
-# container (docker-compose.controller.yml), and the OrbStack shim.
+# container (docker-compose.syncai-control.yml), and the OrbStack shim.
 run/
 
 # Compose interpolation (ROBOT_WS and friends) — copy .env.example and edit.
@@ -21,9 +21,9 @@ __pycache__/
 # MuJoCo writes this next to the cwd on some errors.
 MUJOCO_LOG.TXT
 
-# The G23's trained weights, left from before 2026-11-13 when the sim ran
-# them in-process: never published from here.
+# The G23's trained weights, in older checkouts: never published from here.
 policy/
 
-# Test sites written by scripts/make_scenes.py (its config files are committed).
+# Sites written by scripts/make_scenes.py and scripts/blend_scene.py (their
+# config files are committed).
 /scenes/

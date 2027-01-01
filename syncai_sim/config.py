@@ -2,11 +2,11 @@
 
 The INI is the workspace's `config/system.ini` (docker-compose.yml mounts
 `config/instances/sim01.ini` over it): `[map] pcd` locates the map directory
-(its `octomap.bt` is the world), `[initial_pose]` is the spawn, and
-`[system] robot_id` names the run. A relative `pcd` is resolved the way the
-workspace resolves it: two directories above the INI is the workspace root.
-The params are PARAM_DEFAULTS, overridden by the YAML profiles
-(`load_profile`) and `key:=value` strings (`apply_overrides`).
+(its `octomap.bt` is the world), `[initial_pose]` is the spawn and
+`[sensor.lidar]` the lidar. A relative `pcd` is resolved the way the workspace
+resolves it: two directories above the INI is the workspace root. The params
+are `settings`: PARAM_DEFAULTS, sim_params.yaml, the profiles, then
+`key:=value` strings.
 """
 
 from __future__ import annotations
@@ -16,17 +16,19 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from syncai_sim import REPO_DIR
+
 if TYPE_CHECKING:  # the real import stays local to keep INI reading free of MuJoCo / numba
     from syncai_sim.envs.simulator import SimConfig
 
-DEFAULT_INI = "config/system.ini"  # relative: every pane runs in the workspace root
+DEFAULT_INI = "config/system.ini"  # relative: the sim runs in the workspace root
+DEFAULT_PROFILE = os.path.join(REPO_DIR, "config", "params", "sim_params.yaml")
 
 
 @dataclass
 class IniSettings:
     path: str
     workspace_root: str
-    robot_id: str
     map_dir: str  # "" when the INI names no map
     initial_pose: tuple[float, float, float, float] | None  # x y z yaw
     # [sensor.lidar]: the robot's lidar as its driver is configured for it,
@@ -41,9 +43,6 @@ def read_ini(path: str | None = None) -> IniSettings:
     workspace_root = os.path.dirname(os.path.dirname(path))
     c = configparser.ConfigParser()
     found = c.read(path)
-    robot_id = c.get("system", "robot_id", fallback="").strip() if found else ""
-    if not robot_id:
-        robot_id = "default_robot"
     pcd = c.get("map", "pcd", fallback="").strip() if found else ""
     if pcd and not os.path.isabs(pcd):
         pcd = os.path.join(workspace_root, pcd)
@@ -56,9 +55,25 @@ def read_ini(path: str | None = None) -> IniSettings:
             pose = None
     lidar_ip = c.get("sensor.lidar", "ip", fallback="").strip() if found else ""
     lidar_type = c.get("sensor.lidar", "type", fallback="").strip().lower() if found else ""
-    return IniSettings(path=path, workspace_root=workspace_root, robot_id=robot_id,
-                       map_dir=map_dir, initial_pose=pose, lidar_ip=lidar_ip,
-                       lidar_type=lidar_type)
+    return IniSettings(path=path, workspace_root=workspace_root, map_dir=map_dir,
+                       initial_pose=pose, lidar_ip=lidar_ip, lidar_type=lidar_type)
+
+
+def settings(profiles: list[str], overrides: list[str]) -> dict:
+    """PARAM_DEFAULTS, sim_params.yaml (always: it documents every key), the
+    profiles in order, then the `key:=value` overrides."""
+    params = dict(PARAM_DEFAULTS)
+    for path in [DEFAULT_PROFILE, *profiles]:
+        params.update(load_profile(path))
+    return apply_overrides(params, overrides)
+
+
+def spawn_pose(ini: IniSettings, params: dict) -> tuple[float, float, float, float]:
+    """x y z yaw: the INI's initial_pose, or `spawn` without one (or when told to)."""
+    if params["use_ini_initial_pose"] and ini.initial_pose is not None:
+        return ini.initial_pose
+    x, y, z, yaw = (float(v) for v in params["spawn"])
+    return x, y, z, yaw
 
 
 def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
@@ -70,7 +85,6 @@ def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
     from syncai_sim.sensor.lidar import LidarConfig
     from syncai_sim.scene.scene import PropSpec
     from syncai_sim.envs.simulator import SimConfig
-    from syncai_sim import REPO_DIR
     from syncai_sim.world.build import default_cache_dir
 
     map_dir = p["map_dir"] or ini.map_dir
@@ -92,7 +106,7 @@ def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
             min_range=p["lidar_min_range"], max_range=p["lidar_max_range"],
             range_noise_sigma=p["range_noise_sigma"], pattern=p["lidar_pattern"],
             pattern_file=p["lidar_pattern_file"]),
-        lidar_height=p["lidar_height"], physics_hz=p["physics_hz"], props=props,
+        physics_hz=p["physics_hz"], props=props,
         visual_mesh=p["visual_mesh"],
         visual_look=p["visual_look"], stairs=p["stairs"],
         motor_model=p["motor_model"], trunk_inertial=p["trunk_inertial"],
@@ -121,8 +135,7 @@ def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
 
 def load_profile(path: str) -> dict:
     """A params YAML — a plain mapping of PARAM_DEFAULTS keys, as
-    config/params/sim_params.yaml is written — as
-    a dict of overrides. A key PARAM_DEFAULTS does not have is an error: a
+    config/params/sim_params.yaml is written — as a dict of overrides. A key PARAM_DEFAULTS does not have is an error: a
     typo would otherwise be a setting silently ignored."""
     import yaml
 
@@ -182,7 +195,6 @@ PARAM_DEFAULTS: dict = {
     "lidar_link": "livox", "livox_lidar_ip": "", "livox_lidar_type": "",
     "livox_points_per_packet": 96, "livox_imu_hz": 200.0,
     "use_ini_initial_pose": True, "spawn": [0.0, 0.0, 0.0, 0.0],
-    "lidar_height": 0.481,
     "points_per_scan": 20000, "scan_rate_hz": 10.0, "fov_lower_deg": -7.0,
     "fov_upper_deg": 52.0, "lidar_min_range": 0.1, "lidar_max_range": 40.0,
     "range_noise_sigma": 0.01, "lidar_pattern": "mid360", "lidar_pattern_file": "",

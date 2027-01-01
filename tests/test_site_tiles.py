@@ -31,9 +31,9 @@ def slab_and_wall():
 
 
 def test_rects_and_corners_of_one_voxel():
-    rects = exposed_face_rects(np.array([[ORG, ORG, ORG]]), RES)
+    rects = exposed_face_rects(np.array([[ORG, ORG, ORG]]))
     assert rects.shape == (6, 7)
-    assert set(map(tuple, rects[:, :2].tolist())) == set(visual.DIRECTIONS)
+    assert set(map(tuple, rects[:, :2].tolist())) == {(a, s) for a in range(3) for s in (1, -1)}
     assert np.all(rects[:, 4] == ORG) and np.all(rects[:, 5:] == 1)  # the voxel's own index
     corners, texels = quad_corners(rects, RES)
     assert corners.shape == (6, 4, 3) and texels.shape == (6, 4, 2)
@@ -44,6 +44,9 @@ def test_rects_and_corners_of_one_voxel():
         # The corner at texel (0, 0) is the rectangle's lowest corner.
         assert np.allclose(c[np.flatnonzero((t == 0).all(axis=1))[0]][[a for a in range(3)
                                                                       if a != axis]], 0.0)
+        # Wound counter-clockwise seen from outside.
+        n = np.cross(c[1] - c[0], c[2] - c[0])
+        assert n[axis] * sign > 0
 
 
 def test_voxel_intensity_median_and_neighbour_fill():
@@ -75,7 +78,7 @@ def test_pack_rows_and_parts():
 def test_voxel_tiles_paint_and_round_trip():
     trimesh = pytest.importorskip("trimesh")
     vox = slab_and_wall()
-    rects = exposed_face_rects(vox, RES)
+    rects = exposed_face_rects(vox)
     storeys = np.zeros(rects.shape[0], np.int8)
 
     def lookup(idx):  # bright stripe on the floor at x in [0.5, 0.6): a "marking"
@@ -106,7 +109,7 @@ def test_voxel_tiles_paint_and_round_trip():
 
 def test_the_mesh_site_is_the_maps_own_glb_and_the_voxels_without_one(tmp_path):
     vox = slab_and_wall()
-    rects = exposed_face_rects(vox, RES)
+    rects = exposed_face_rects(vox)
     glb = voxel_tiles(rects, np.zeros(len(rects), np.int64), RES, None)[0].glb
     map_dir = tmp_path / "map"
     map_dir.mkdir()
