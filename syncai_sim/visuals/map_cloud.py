@@ -5,9 +5,9 @@ glass.
 
 The points are those the picture shows elsewhere (`on_site`: on the
 cleaned voxels, under the per-storey ceiling cut), then a `voxel` grid keeps
-one averaged point per cell. 4 cm keeps 6.1 M on dp, 16 bytes each, more than
-a websocket hands a browser comfortably; 6 cm keeps 2.22 M on 1F and 1.46 M on
-2F (59 MB, built in 11 s, 2026-10-24). Cached as cache/<map>/map_cloud.npz.
+one averaged point per cell. The viewer asks for 4 cm (`MAP_POINT_M`), 6.1 M points
+on dp, 16 bytes each, loaded only when the layer is switched on; 6 cm keeps 3.7 M
+(59 MB, 2026-10-24). Cached as cache/<map>/map_cloud.npz.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
-# The building's 1F and 2F as modelled in Blender from the 1221 scan (gs_sdf's
-# building_1221_c), made by scripts/blend_scene.py; README, "A site from a Blender
+# The building's 1F and 2F as modelled in Blender from the 1221 scan,
+# made by scripts/blend_scene.py; README, "A site from a Blender
 # model". Its frame is the model's own (1F floor at 0, 2F at 5.45), not the
 # workspace's map/map_1221's (README has the turn and the lift between them).
 #   python3 -m syncai_sim --profile /home/syncrobotic/sim/config/params/scenes/map_1221.yaml

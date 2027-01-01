@@ -70,7 +70,7 @@ class LidarConfig:
     # overlay marks that. At 1 cm it practically never crosses.
     range_noise_sigma: float = 0.01
     intensity: float = 100.0
-    pattern: str = "random"  # random | mid360 (module docstring)
+    pattern: str = "mid360"  # random | mid360 (module docstring)
     pattern_file: str = ""  # mid360: the bank; "" = config/lidar/mid360_pattern.npz
 
 

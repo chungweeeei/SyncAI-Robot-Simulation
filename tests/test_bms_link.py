@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from syncai_sim.locomotion.can_link import FRAME_SIZE, pack_frame, unpack_frame
 from syncai_sim.sensor.bms_link import CAN_EFF_FLAG, HEAT_W_PER_NM2, TABLE, Bms, BmsConfig
+from syncai_sim.socketcan import FRAME_SIZE, pack_frame, unpack_frame
 
 QUIET = lambda *a: None  # noqa: E731
 EFF = 0x80000000

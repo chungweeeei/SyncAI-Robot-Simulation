@@ -33,6 +33,7 @@ def make(**kw):
     """A sim on free ports (a sim of `docker compose up` may hold the defaults)."""
     site_or_skip()
     cmd_port, state_port, ctrl_port = free_ports(3)
+    kw = {"joint_link": "udp", "imu_link": "none", "bms_link": "none", **kw}  # no CAN here
     cfg = SimConfig(map_dir=MAP, cache_dir=default_cache_dir(MAP), urdf_path=URDF,
                     link_command_port=cmd_port, link_state_port=state_port,
                     controller_command_port=ctrl_port, **kw)

@@ -60,8 +60,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from syncai_sim.locomotion.can_link import FRAME_SIZE, open_buses, pack_frame, unpack_frame
 from syncai_sim.sensor.proprioception import Sensors
+from syncai_sim.socketcan import FRAME_SIZE, open_buses, pack_frame, unpack_frame
 
 CAN_EFF_FLAG = 0x80000000  # extended frame format: every frame of this BMS
 CAN_RTR_ERR = 0x60000000

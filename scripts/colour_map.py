@@ -53,6 +53,8 @@ def main(argv=None) -> int:
     ap.add_argument("--bag", required=True, help="rosbag2 directory (its .db3 files)")
     ap.add_argument("--odom", required=True, help="the odometry file for this bag (stamp x y z qw qx qy qz)")
     ap.add_argument("--map", required=True, help="map/<name> directory (octomap.bt)")
+    ap.add_argument("--profile", action="append", default=[], metavar="PARAMS.yaml",
+                    help="the site's profile, as given to the sim (repeatable)")
     ap.add_argument("--cache", default=None, help="the sim's cache directory (default cache/<name>)")
     ap.add_argument("--out", default=None, help="default config/maps/colour/<name>.npz")
     ap.add_argument("--every-scan", type=int, default=1,
@@ -66,11 +68,11 @@ def main(argv=None) -> int:
     ap.add_argument("--preview", default=None, help="also write a top-down PNG of the result")
     a = ap.parse_args(argv)
 
-    from syncai_sim.config import PARAM_DEFAULTS, world_options
+    from syncai_sim.config import settings, world_options
     from syncai_sim.world.build import build_world, default_cache_dir
 
     cache = a.cache or default_cache_dir(a.map)
-    world = build_world(a.map, cache, world_options(PARAM_DEFAULTS))
+    world = build_world(a.map, cache, world_options(settings(a.profile, [])))
     out = a.out or voxel_colour.table_path(world.stats.map_name)
 
     model = bag_camera.read_camera_info(a.bag, a.camera_info_topic)

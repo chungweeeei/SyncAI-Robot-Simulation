@@ -30,13 +30,10 @@ zero to where the joint is now, as on the robot — after which a controller
 that assumes the homed pose reads that joint wrong, as it would there.
 
 So a controller is always run without homing on the sim (`G2_SKIP_HOMING=1`,
-or `startup_homing = false` in SyncAI-Robot-Control's config): the motors power up homed, and its start-up homing
-cannot find the homed pose here. It drives each joint to its stop and sends
-SET_HOME there; the model's stops are the URDF's limits (HipY -2.671, Knee
-2.792), not the folded leg's (-3.495, 2.745), so with the homing run every
-HipY read 0.82 rad off and the controller stood the robot on that (measured
-2026-11-14, g2-device-control `real ros`). The alternative, widening the
-model's joint ranges to the mechanical stops, was not taken.
+`startup_homing = false`): the motors power up homed, and the model's stops are
+the URDF's limits (HipY -2.671, Knee 2.792), not the folded leg's (-3.495,
+2.745), so homing against them left every HipY 0.82 rad off (2026-11-14).
+Widening the model's joint ranges to the mechanical stops was not taken.
 
 Frames (classic CAN, 11-bit id, src/hardware/robot_can_control.rs there):
 the id is `command << 5 | motor id`; the motor answers with the same id and
@@ -94,16 +91,12 @@ set 0 to talk at its own pace); that ENABLE fails (reply 1) while a fault is
 latched; and SET_HOME's reply, a command the manual does not list (one zero
 byte, as the others').
 
-Why the timeout does not count from ENABLE. The robot's controller enables
-its twelve motors one after another, three ERROR_RESET + ENABLE 5 ms apart
-each, and commands none of them until the last is done: by its sleeps 165 ms
-for the first, against the 200 ms it sets, and 216 ms where a 5 ms sleep
-takes 6 (measured on OrbStack's VM). Counted from ENABLE, can1's id 2 timed
-out there before its first command, and the controller, which never asks for
-the status word, commanded a limp hind right hip from then on and refused to
-stand on it. The manual does not say when the count starts, and nothing
-measured on the robot does either: this is the reading its controller's
-start-up does not depend on a 35 ms margin for.
+Why the timeout does not count from ENABLE. The robot's controller enables its
+twelve motors one after another and commands none until the last is done: 165 ms
+for the first by its sleeps, 216 ms measured on OrbStack's VM, against the 200 ms
+timeout it sets. Counted from ENABLE, can1's id 2 timed out before its first
+command and stayed limp, as the controller never asks for the status word. The
+manual does not say when the count starts.
 The bandwidth is stored and reported, not modelled (`torque_bw_hz` is the
 sim's torque filter). No thermal model: the temperature is `TEMPERATURE_C`.
 
@@ -123,9 +116,6 @@ robot up through the buses with no controller process.
 from __future__ import annotations
 
 import collections
-import errno
-import socket
-import struct
 import threading
 import time
 from dataclasses import dataclass
@@ -135,10 +125,8 @@ import numpy as np
 from syncai_sim.actuator.motors import JointCommand
 from syncai_sim.entity.robot import Q_DEFAULT
 from syncai_sim.sensor.proprioception import Sensors
+from syncai_sim.socketcan import FRAME_SIZE, open_bus, open_buses, pack_frame, unpack_frame
 
-# struct can_frame: can_id, can_dlc, 3 pad bytes, 8 data bytes.
-FRAME_FMT = "=IB3x8s"
-FRAME_SIZE = struct.calcsize(FRAME_FMT)  # 16
 # can_id's flag bits (extended, remote, error): none of the J60's frames has one.
 ID_FLAGS = 0xE0000000
 
@@ -189,15 +177,6 @@ def can_id(cmd: int, motor_id: int, reply: bool = False) -> int:
     return (cmd << CMD_SHIFT) | (REPLY_BIT if reply else 0) | motor_id
 
 
-def pack_frame(cid: int, data: bytes = b"") -> bytes:
-    return struct.pack(FRAME_FMT, cid, len(data), data.ljust(8, b"\0"))
-
-
-def unpack_frame(frame: bytes) -> tuple[int, bytes]:
-    cid, dlc, data = struct.unpack(FRAME_FMT, frame[:FRAME_SIZE])
-    return cid, data[:dlc]
-
-
 def pack_control(p: float, v: float, kp: float, kd: float, tq: float) -> bytes:
     """A CONTROL command's 8 bytes, motor frame."""
     p_u = float_to_uint(p, *POSITION_RANGE, 16)
@@ -237,37 +216,6 @@ def unpack_feedback(d: bytes) -> tuple[float, float, float, float]:
             uint_to_float((raw >> 20) & 0xFFFFF, *VELOCITY_RANGE, 20),
             uint_to_float((raw >> 40) & 0xFFFF, *TORQUE_RANGE, 16),
             uint_to_float((raw >> 57) & 0x7F, *TEMPERATURE_RANGE, 7))
-
-
-def open_bus(ifname: str) -> socket.socket:
-    """A non-blocking raw CAN socket on `ifname`."""
-    if not hasattr(socket, "AF_CAN"):
-        raise OSError(errno.EAFNOSUPPORT, "this platform has no SocketCAN (Linux only)")
-    s = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
-    try:
-        s.bind((ifname,))
-    except OSError:
-        s.close()
-        raise
-    s.setblocking(False)
-    return s
-
-
-def open_buses(link: str, interfaces) -> list[socket.socket]:
-    """`open_bus` on each interface, or the sim stops saying which `link`
-    (joint_link, bms_link) wants what."""
-    socks: list[socket.socket] = []
-    try:
-        for name in interfaces:
-            socks.append(open_bus(name))
-    except OSError as err:
-        for s in socks:
-            s.close()
-        raise SystemExit(
-            f"{link} can: cannot open {name}: {err}. The interface must exist where "
-            f"the sim runs (scripts/vcan_up.sh makes it, again after a restart of "
-            f"the machine or Docker's VM)") from err
-    return socks
 
 
 @dataclass

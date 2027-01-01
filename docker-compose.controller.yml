@@ -29,7 +29,7 @@ services:
       # Always on the sim (README, "The joints on CAN"): its motors power up
       # homed, and homing against the model's joint limits sets a wrong zero.
       G2_SKIP_HOMING: "1"
-      # Where the nav stack's driver_manager is (driver_manager_params.yaml:
+      # Where the nav stack's driver_manager is (its params/models/g23.yaml:
       # commands to 192.168.1.120:50051, telemetry bound on
       # 192.168.1.103:50010). Every address is bound so that the bench's
       # 127.0.0.1:50051 arrives too. Both 192.168.1.x addresses must

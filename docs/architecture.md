@@ -97,25 +97,11 @@ Everything the sim tells the outside goes over UDP (the state datagram, the
 Livox protocol) or, as the robot's own devices, SocketCAN (`joint_link: can`,
 `bms_link: can`) and a serial port (`imu_link: serial`).
 
-## What a controller needs from the sim, and why
+## What a controller needs from the sim
 
-The hardware link (`locomotion/hardware_link.py`, its docstring is the
-specification; `tests/test_hardware_link.py` checks it byte for byte) sends
-one state datagram per physics step and takes a command datagram back.
-
-| field | why it is there |
-|---|---|
-| `t` (f64, strictly increasing) | a whole-body controller treats a repeated time as the same sample and returns its cached output; its filter takes the time difference as dt. `epoch + sim_time`, the epoch from the wall clock, so a restart or a teleport never hands a running controller a time it has seen |
-| `rpy`, `gyro` | the base's attitude (ZYX) and body-frame rate: every policy's observation, the MPC's base state |
-| `acc` | the body IMU's specific force (+9.81 up at rest): what a Kalman filter fuses for base velocity. The body's IMU, on `base_link`, not the lidar's 0.4 m up (its accelerometer carries the lever arm) |
-| `q`, `dq` | the joints, FL FR HL HR x HipX HipY Knee |
-| `tau` | the torque actually applied this step (clamp included): a filter confirms a planned foot contact from the foot force it computes with the Jacobian transpose of the joint torques |
-| `base_pos`, `base_linvel` (world) | ground truth: fed straight to an NMPC while its own estimate is not trusted, or used to grade that estimate. World frame, as the free joint's translational velocity is |
-| `contact[4]` | 1.0 where a foot's sphere touches a geom of another root body (the floor, a stair, a prop): contact sensing as a controller has it, not a force threshold |
-
-| command | what the motors do with it |
-|---|---|
-| `kp, q_des, kd, dq_des, tau_ff` | `tau = kp (q_des − q) + kd (dq_des − dq) + tau_ff`, every step until the next command, through the motor model's clamp. A whole-body controller sends kp 0, kd ≈ 3, tau_ff the torque; stand / lie / RL send kp, kd, q_des |
+One state datagram per physics step, one command back: the fields, their order and
+why each is there are the docstring of `locomotion/hardware_link.py`, checked byte
+for byte by `tests/test_hardware_link.py`.
 
 Two things the link does that a motor driver would not: a **watchdog**
 (100 ms without a command → damping, kp 0 / kd 2, logged once), so a dead

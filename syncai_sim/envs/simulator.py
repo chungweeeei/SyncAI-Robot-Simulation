@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
+from syncai_sim import REPO_DIR
 from syncai_sim.actuator.motors import Motors
 from syncai_sim.scene import scene as sc
 from syncai_sim.driver.udp_driver import UdpDriver
@@ -41,7 +42,7 @@ from syncai_sim.locomotion.hardware_link import HardwareLink, HardwareLinkConfig
 from syncai_sim.sensor.bms_link import Bms, BmsConfig
 from syncai_sim.sensor.imu_serial import ImuSerial, ImuSerialConfig
 from syncai_sim.sensor.lidar import LidarConfig, LidarModel, in_firing_frame, rays_along_motion
-from syncai_sim.sensor.proprioception import Sensors, sensor_adr
+from syncai_sim.sensor.proprioception import Sensors
 from syncai_sim.sensor.prop_rays import ray_aabb, ray_vertical_cylinder
 from syncai_sim.entity.robot import RobotConfig, RobotModel, load_robot
 from syncai_sim.terrains import friction as fr
@@ -55,57 +56,42 @@ from syncai_sim.world.build import World, WorldOptions, build_world
 
 @dataclass
 class SimConfig:
+    """config/params/sim_params.yaml says what each is and why; the defaults are
+    the same (tests/test_config.py)."""
+
     map_dir: str
     cache_dir: str
     urdf_path: str
     world: WorldOptions = field(default_factory=WorldOptions)
     place: PlacementConfig = field(default_factory=PlacementConfig)
     lidar: LidarConfig = field(default_factory=LidarConfig)
-    # Every physics step is one state datagram; at 1 kHz a controller's 1 ms
-    # loop sees a new timestamp each tick (500 works too: it reads each state
-    # twice). config.PARAM_DEFAULTS has the same.
     physics_hz: float = 1000.0
     props: list[sc.PropSpec] = field(default_factory=list)
     seed: int = 0
     terrain: TerrainPatchConfig = field(default_factory=TerrainPatchConfig)
-    visual_mesh: str = "voxels"  # the browser's site: voxels | mesh (site_tiles.py)
-    visual_look: str = "ramp"  # its look: ramp | photo (visual.py; photo needs config/maps/colour/<map>.npz)
-    # fitted = the fitted flights as fixed boxes (stairs.py); voxels = the
-    # patch's boxes there too, risers on the 0.1 m column grid (the sim before 2026-10-25)
-    stairs: str = "fitted"
-    # The body's physics (entity/robot.py RobotConfig says what each is). The
-    # defaults are the vendor's — the way a controller's own development
-    # simulation models the robot, so what it sees here is what it would see
-    # there (README, "The body's physics, as knobs").
+    visual_mesh: str = "voxels"  # voxels | mesh
+    visual_look: str = "ramp"  # ramp | photo
+    stairs: str = "fitted"  # fitted | voxels
     motor_model: str = "j60"  # ideal | j60
     trunk_inertial: str = "vendor"  # urdf | vendor
     foot_solref: tuple[float, float] = (0.005, 1.0)
     foot_friction: tuple[float, float, float] = (1.0, 0.01, 0.01)
-    integrator: str = "euler"  # euler | implicitfast (scene.py)
+    integrator: str = "euler"  # euler | implicitfast
     cmd_delay_ms: float = 0.0
     torque_bw_hz: float = 0.0
-    # The hardware link (locomotion/hardware_link.py says the protocol), and
-    # where a bench's AXES go: the controller's command port.
     link_command_port: int = 20001
     link_state_host: str = "127.0.0.1"
     link_state_port: int = 30010
     link_watchdog_ms: float = 100.0
-    # Where the joint commands come from: udp = the hardware link's command
-    # datagram; can = J60 frames on four SocketCAN buses, one per leg
-    # (locomotion/can_link.py). The state datagram goes out either way: the
-    # IMU, the base's truth and the contacts are on no CAN bus.
-    joint_link: str = "udp"
+    joint_link: str = "can"  # udp | can
     can_interfaces: tuple[str, ...] = ("can1", "can2", "can3", "can4")
     can_motor_ids: tuple[int, ...] = (2, 3, 4)
     can_delay_ms: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0)
     can_drop_rate: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0)
-    # The body IMU as the robot's Yesense on a serial port (sensor/imu_serial.py)
-    # and the pack's BMS on its own CAN bus (sensor/bms_link.py): what a
-    # controller's real hardware layer reads beside the motors.
-    imu_link: str = "none"
-    imu_serial_port: str = "/tmp/syncai_imu"
+    imu_link: str = "serial"  # none | serial
+    imu_serial_port: str = os.path.join(REPO_DIR, "run", "syncai_imu")
     imu_serial_hz: float = 200.0
-    bms_link: str = "none"
+    bms_link: str = "can"  # none | can
     bms_interface: str = "can0"
     bms_period_ms: float = 100.0
     bms_soc: float = 0.8
@@ -113,10 +99,7 @@ class SimConfig:
     bms_idle_w: float = 40.0
     controller_command_ip: str = "127.0.0.1"
     controller_command_port: int = 50051
-    # The longest catch-up burst of a late loop (envs/pacing.py); why it is
-    # short: locomotion/hardware_link.py, "Timing".
     max_catch_up_s: float = 0.008
-
 
 @dataclass
 class RawScan:
@@ -199,8 +182,6 @@ class Simulator:
                 log(f"[friction] zone: {name} ({zones_path}), box {box}, sliding {mu:g} "
                     f"(elsewhere {foot[0]:g})")
         self.sensors = Sensors(self.model, self.data, self.info, self.motors)
-        self._imu_gyro = sensor_adr(self.model, "imu_gyro")
-        self._imu_acc = sensor_adr(self.model, "imu_acc")
         self.link = HardwareLink(HardwareLinkConfig(
             command_port=cfg.link_command_port, state_host=cfg.link_state_host,
             state_port=cfg.link_state_port, watchdog_s=cfg.link_watchdog_ms / 1000.0), log=log)
@@ -456,14 +437,6 @@ class Simulator:
         raw[ok] = in_firing_frame(poses, t[ok], dt, pts_w)
         self.last_raw_scan = RawScan(points=raw, t=self.sim_time - k * dt + t)
         return self.last_scan
-
-    def lidar_imu(self) -> tuple[np.ndarray, np.ndarray]:
-        """The MID360's built-in IMU, on lidar_top_imu: (angular rate rad/s,
-        specific force m/s^2), both in that frame, +9.81 up at rest: MuJoCo's
-        gyro and accelerometer there."""
-        d = self.data
-        return (d.sensordata[self._imu_gyro:self._imu_gyro + 3].copy(),
-                d.sensordata[self._imu_acc:self._imu_acc + 3].copy())
 
     def _prop_distances(self, origins: np.ndarray, dirs_w: np.ndarray):
         m, d = self.model, self.data

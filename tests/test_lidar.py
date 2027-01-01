@@ -11,7 +11,7 @@ from tests.test_livox_bag import sweep_frame
 
 
 def test_directions_are_unit_and_inside_fov():
-    lm = LidarModel(LidarConfig(points_per_scan=5000), seed=3)
+    lm = LidarModel(LidarConfig(pattern="random", points_per_scan=5000), seed=3)
     d, t = lm.directions()
     assert d.shape == (5000, 3) and t.shape == (5000,)
     assert np.allclose(np.linalg.norm(d, axis=1), 1.0, atol=1e-9)
@@ -26,7 +26,7 @@ def test_directions_are_unit_and_inside_fov():
 
 
 def test_scans_differ():
-    lm = LidarModel(LidarConfig(points_per_scan=100), seed=0)
+    lm = LidarModel(LidarConfig(pattern="random", points_per_scan=100), seed=0)
     assert not np.allclose(lm.directions()[0], lm.directions()[0])
 
 

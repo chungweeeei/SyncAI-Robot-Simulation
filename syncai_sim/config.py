@@ -54,7 +54,9 @@ def read_ini(path: str | None = None) -> IniSettings:
         except ValueError:
             pose = None
     lidar_ip = c.get("sensor.lidar", "ip", fallback="").strip() if found else ""
-    lidar_type = c.get("sensor.lidar", "type", fallback="").strip().lower() if found else ""
+    # `source` is the workspace's key; `type`, its old name, is still in older INIs.
+    lidar_type = (c.get("sensor.lidar", "source", fallback="").strip()
+                  or c.get("sensor.lidar", "type", fallback="").strip()).lower() if found else ""
     return IniSettings(path=path, workspace_root=workspace_root, map_dir=map_dir,
                        initial_pose=pose, lidar_ip=lidar_ip, lidar_type=lidar_type)
 
@@ -121,7 +123,7 @@ def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
         can_drop_rate=tuple(float(v) for v in p["can_drop_rate"]),
         imu_link=p["imu_link"],
         # run/ of the checkout: where a controller in a container of its own
-        # finds the link (docker-compose.controller.yml mounts it).
+        # finds the link (docker-compose.syncai-control.yml mounts it).
         imu_serial_port=p["imu_serial_port"] or os.path.join(REPO_DIR, "run", "syncai_imu"),
         imu_serial_hz=float(p["imu_serial_hz"]),
         bms_link=p["bms_link"], bms_interface=p["bms_interface"],
@@ -134,9 +136,8 @@ def build_sim_config(ini: IniSettings, p: dict) -> SimConfig:
 
 
 def load_profile(path: str) -> dict:
-    """A params YAML — a plain mapping of PARAM_DEFAULTS keys, as
-    config/params/sim_params.yaml is written — as a dict of overrides. A key PARAM_DEFAULTS does not have is an error: a
-    typo would otherwise be a setting silently ignored."""
+    """A params YAML (a plain mapping of PARAM_DEFAULTS keys) as a dict of
+    overrides. An unknown key is an error: a typo would otherwise be ignored."""
     import yaml
 
     with open(path) as f:

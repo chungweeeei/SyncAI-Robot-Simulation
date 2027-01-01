@@ -16,12 +16,12 @@ import pytest
 
 from syncai_sim.entity.robot import Q_DEFAULT
 from syncai_sim.locomotion.can_link import (BUS_JOINT, CONTROL_MOTOR, DISABLE_MOTOR, ENABLE_MOTOR,
-                                            ERROR_RESET, FRAME_SIZE, GET_CONFIG, GET_STATUS_WORD, JOINT_HOME,
+                                            ERROR_RESET, GET_CONFIG, GET_STATUS_WORD, JOINT_HOME,
                                             JOINT_SIGN, SET_CAN_TIMEOUT, SET_HOME, CanLink,
                                             CanLinkConfig, StandInCanController, can_id,
-                                            float_to_uint, open_bus, pack_control, pack_feedback,
-                                            pack_frame, unpack_control, unpack_feedback,
-                                            unpack_frame)
+                                            float_to_uint, pack_control, pack_feedback,
+                                            unpack_control, unpack_feedback)
+from syncai_sim.socketcan import FRAME_SIZE, open_bus, pack_frame, unpack_frame
 
 from tests.test_sensors import make as make_body
 
