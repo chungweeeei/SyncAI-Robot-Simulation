@@ -37,12 +37,14 @@ One subpackage per layer; `docs/architecture.md` draws them and one physics tick
 Dockerfile, docker-compose.yml     one container on the host's network: Ubuntu 22.04 + MuJoCo + numba + viser
 docker-compose.syncai-control.yml  laid over SyncAI-Robot-Control's own compose file: what differs for it on the sim
 docker-compose.controller.yml      the same for g2-device-control
+docker-compose.workspace.yml       the same for the workspace's robot container: its driver manager on SyncAI-Robot-Control's protocol
 .env.example                       ROBOT_WS (the workspace checkout), the instance INI, what starts
 config/
   instances/sim01.ini                the instance INI: the map, the spawn, the lidar's model and IP
   params/sim_params.yaml             every parameter, with why it is what it is; always loaded
   params/scenes/                     a profile per made site
   controller/syncai_control.toml     SyncAI-Robot-Control's config on the sim
+  workspace/                         the robot container's instance INI and driver manager file on the sim
   maps/                              a file per map, by its name: ramps/ (sloping floors), stair_walks/ (stairs the mapping track never climbed), stair_shapes/ (stairs measured on site), friction/ (slippery floors), colour/ (what the camera saw per voxel; a README in it)
   lidar/                             the MID360's recorded pattern (a README in it)
 syncai_sim/                        the package (python3 -m syncai_sim)
@@ -191,6 +193,17 @@ What either overlay settles:
   that spins the last 3.5 ms of every sleep; `SYNCAI_SPIN_SLEEP` (or
   `G2_SPIN_SLEEP`) `=/run/syncai/spin_sleep.so` before the controller's `docker
   compose` loads it: 997-999 Hz, for about 1.3 cores. Not needed on Linux.
+* **The Mac must be idle, or the controller trips on stale sensors.** When
+  macOS takes a vCPU away, the sim or the controller's IMU reader stalls, and
+  past the controller's 50 ms sensor watchdog that is `ImuStale` (or
+  `JointsStale`): Damping and the safety lock, a fall if it happens on a stair.
+  Measured on an M1 Pro (6 P + 2 E), standing in PPO (2027-01-01): on 8 vCPUs
+  7-8 trips in 240 s; on 6 (`orb config set cpu 6`, then `orb stop`; the vcan
+  interfaces and loopback addresses go with the VM) 0 in 240 s on a quiet host,
+  but 59 in 300 s with a compiler running on the host (load 14, sim and
+  controller only) and 122 in 1200 s under the whole stack on a busy host.
+  Fewer vCPUs than performance cores helps; it does not make it safe. Pinning
+  the controller to one vCPU did not help (7 trips in 240 s).
 
 ### The joints on CAN
 
@@ -435,6 +448,15 @@ were walked on dp. The same has not been recorded with SyncAI-Robot-Control.
    after a restart of the machine or the VM.
 2. The sim, then the controller.
 3. The robot container, the backend, the frontend.
+   The robot container from here, with `docker-compose.workspace.yml` over the
+   workspace's compose file: it drops the GPU runtime and the cameras, and mounts
+   `config/workspace/driver_manager_g23.yaml` over the driver manager's G23 file
+   (`robot_protocol: g23_sim`, the controller on loopback). The package's own file is
+   the real robot's, still on the text gait controller. Build the workspace first.
+   `config/workspace/robot.ini` goes over the workspace's `config/system.ini`: the map
+   to navigate on, the initial pose and the lidar, as it stands for the `map_1221`
+   scene; edit it for another site. `config/state`, the localizer's last pose, is a
+   tmpfs: a restarted sim is back at its spawn, not where the last run ended.
 
 > [!WARNING]
 > Never restart the sim alone. Its time and pose start over and its motors power

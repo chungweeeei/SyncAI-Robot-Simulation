@@ -1,0 +1,24 @@
+# syncai_driver_manager's G23 file when the robot is this sim and its controller is
+# SyncAI-Robot-Control (docker-compose.workspace.yml mounts it over the package's
+# params/models/g23.yaml in the robot container). The package's own file is the real
+# robot's, which still runs the text gait controller: only what differs here is changed.
+# Keys and their meaning: that file, in SyncAI-Robot-Driver-Manager.
+/**:
+  ros__parameters:
+    # SyncAI-Robot-Control's binary protocol (v5: controller and driver manager must be
+    # of the same version). It ignores scale_*, which correct the text gait, so they are
+    # left out.
+    robot_protocol: "g23_sim"
+
+    # The controller's [session] defaults (its config/controller.toml), which
+    # config/controller/syncai_control.toml leaves alone: both containers are on the
+    # host's network, so loopback, not the robot's 192.168.1.120 / .103.
+    telemetry_recv_ip: "127.0.0.1"
+    telemetry_recv_port: 50010
+    command_target_ip: "127.0.0.1"
+    command_target_port: 50051
+
+    # As the package's file: the sim answers as the robot's Livox.
+    monitor_lidar_topic: "livox/lidar"
+    monitor_lidar_type: "livox"
+    monitor_imu_topic: "livox/imu"

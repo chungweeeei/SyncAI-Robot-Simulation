@@ -1,0 +1,28 @@
+# The workspace's robot container when the robot is this sim: laid over the
+# workspace's own compose file, which stays as it is (CLAUDE.md, rule 1).
+#
+#   docker compose -f ../SyncAI-Robot-Workspace/docker-compose.yml -f docker-compose.workspace.yml up -d
+#
+# Run from this directory: ${PWD} is this checkout (a relative path would be
+# resolved from the workspace's compose file).
+services:
+  robot01:
+    # The robot's GPU runtime and its cameras and sound card: a machine running
+    # the sim has none of them, and the container is not created without.
+    runtime: !reset null
+    devices: !reset []
+    volumes:
+      # The instance: the map to navigate on, where the sim spawns in that map's
+      # frame, and the lidar the sim answers as.
+      - ${PWD}/config/workspace/robot.ini:/home/syncrobotic/robot_ws/config/system.ini
+      # Where the localizer keeps the last pose for its next start: the sim's poses
+      # are not the robot's, and a sim restarted at its spawn would be told it is
+      # where the last run ended. Kept in the container, gone with it.
+      - type: tmpfs
+        target: /home/syncrobotic/robot_ws/config/state
+        tmpfs:
+          mode: 0o1777
+      # The driver manager on SyncAI-Robot-Control's protocol and the controller's
+      # loopback addresses; the package's file is the real robot's. The path is the
+      # installed one: build the workspace first, or there is nothing to mount over.
+      - ${PWD}/config/workspace/driver_manager_g23.yaml:/home/syncrobotic/robot_ws/install/syncai_driver_manager/share/syncai_driver_manager/params/models/g23.yaml:ro
