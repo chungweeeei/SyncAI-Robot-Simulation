@@ -1,5 +1,5 @@
 # dp's first floor as modelled in Blender (gs_sdf's
-# 1f_full_rebuilt_model_i_sim.blend), made by scripts/blend_scene.py; README,
+# 1f_full_rebuilt_model_j.blend), made by scripts/blend_scene.py; README,
 # "A site from a Blender model". Its frame is the model's own, levelled, not map/dp's.
 #   python3 -m syncai_sim --profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml
 

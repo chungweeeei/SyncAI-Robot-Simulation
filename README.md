@@ -364,19 +364,23 @@ looks as it does in Blender; glass, metal and what glows are lit by the viewer.
 The profile (`config/params/scenes/<name>.yaml`) is written by hand.
 
 ```bash
-# on the host; the last three numbers are a spot of open, level floor (x y z), ~5 min
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec \
-    --python-exit-code 1 ../gs_sdf/blender/1f_full_rebuilt_model_i_sim.blend \
-    -P scripts/blend_scene.py -- dp_1f 5 5 0.17
+# on the host; ~9 min in all
+G=../gs_sdf; M=$G/blender/1f_full_rebuilt_model_j.blend; W=$(mktemp -d)
+b() { /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec --python-exit-code 1 "$@"; }
+# the model's procedural materials baked to textures (gs_sdf's scripts), into $W/sim.blend
+b $M -P $G/small/photo_color.py -- dump $W
+b $M -P $G/small/isaac_export.py -- $W/isaac $W/dump.npz $W/sim.blend
+# the last three numbers are a spot of open, level floor (x y z)
+b $W/sim.blend -P scripts/blend_scene.py -- dp_1f 5 5 0.17
 SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/dp_1f.yaml" docker compose up -d
 ```
 
 `dp_1f` is dp's first floor in the model's own, levelled frame: not `map/dp`'s, so
-its waypoints and keepouts do not apply. Checked 2026-12-29: 2.72 M voxels; the
+its waypoints and keepouts do not apply. Checked 2026-12-30 (model j): 2.72 M voxels; the
 floor reachable from the spawn is one piece of 1649 m2 (0.25 m clearance),
 north hall to restaurant; the feet's heights on it are within 0.08 cm of the
-model for 99 % of columns; the stand-in controller stood 6 s at six places,
-no falls, x0.99 of real time. Not checked: a walking controller.
+model for 99 % of columns; SyncAI-Robot-Control walked 15 m of it on PPO and
+HimLoco, no falls, x1.00 of real time.
 
 What to trust it for: heights are the model's, but an edge (a wall, a table, a
 kerb) is where the 0.1 m grid puts it, up to 10 cm off, so no gap is to be
