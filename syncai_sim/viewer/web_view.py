@@ -279,7 +279,7 @@ class WebView:
         gui = self.server.gui
         self._n_storeys = len(self.sim.info.storey_bounds) + 1
         self._storey_modes = ["auto"] + [f"{k + 1}F" for k in range(self._n_storeys)] + ["all"]
-        self._storeys = gui.add_dropdown("Storeys", self._storey_modes, initial_value="auto",
+        self._storeys = gui.add_dropdown("Storeys", self._storey_modes, initial_value="all",
                                          hint="auto: the robot's storey and those below it")
         self._site_mode = gui.add_dropdown(
             "Site", list(site_tiles.SITES),
@@ -302,7 +302,7 @@ class WebView:
                                         hint="the camera moves with the robot; orbit (left-drag), "
                                              "pan (right-drag, WASD, or shift-click a point to "
                                              "centre on it) and zoom as you like meanwhile")
-        self._scan = gui.add_checkbox("Lidar scan", True)
+        self._scan = gui.add_checkbox("Lidar scan", False)
         self._terrain = gui.add_checkbox("Terrain boxes", False,
                                          hint="the voxel boxes and fitted stairs under the feet")
         self._map_cloud = gui.add_checkbox("Lidar map", False,

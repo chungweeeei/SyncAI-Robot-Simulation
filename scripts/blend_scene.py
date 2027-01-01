@@ -1,15 +1,19 @@
 """A site modelled in Blender -> a site the sim reads. Run by Blender, on the host:
 
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec \\
-        --python-exit-code 1 <site>.blend -P scripts/blend_scene.py -- <name> <x> <y> <z>
+        --python-exit-code 1 [<site>.blend] -P scripts/blend_scene.py -- \\
+        [--usd <site>.usda] <name> <x> <y> <z> [<x> <y> <z> ...]
 
-(x, y, z) is a spot of open, level floor (z its height): poses.txt's short
-mapping track goes there, and the profile's spawn should too. The .blend is
-only read. Into scenes/<name>/ go
+The model is the .blend, or the USD gs_sdf exports for Isaac Sim (its materials
+are baked already). (x, y, z) is a spot of open, level floor (z its height), one
+per storey, the lowest first and at the same x y (a jump across the plan reads as
+a flight of stairs, surface_heights.py): poses.txt's short mapping track goes
+there, and the profile's spawn should be one of them. The model is only read. Into scenes/<name>/ go
 
     octomap.bt, map.pcd, poses.txt   the site as a mapped one is written: what
                                      the lidar, the ground and the feet read
-    site.glb                         the picture (`visual_mesh: mesh`), nothing else
+    site.glb, site_1.glb, ...        the picture (`visual_mesh: mesh`), nothing else:
+                                     a file per storey
 
 The model's mesh never reaches MuJoCo (CLAUDE.md, rule 2; it would collide as
 its convex hull). Every triangle is sampled every `POINT_STEP` instead: the
@@ -19,10 +23,11 @@ of the points in a voxel as the floor's height, and a slab thinner than a
 voxel would put its underside in that median.
 
 What is print (labels, floor markings, mats) or under 0.1 m is left out of the
-voxels: a voxel would make a 0.1 m block of it. Glass is a wall, to the lidar
-too. The picture is cut at `CUT_Z`, as the voxels' is
-(visual_max_height_above_column_floor_m): the viewer's camera is above the
-ceiling. Its light is the model's own lamps', baked with the ceiling still on
+voxels: a voxel would make a 0.1 m block of it. A USD says itself what is solid:
+what has a collider. Glass is a wall, to the lidar too. Each storey's picture is
+cut `CUT_Z` over its floor, as the voxels' is (visual_max_height_above_column_floor_m):
+the viewer's camera is above the ceiling. The stairs (`STAIRS`) are kept up to
+the next storey, or the robot would climb on nothing. Its light is the model's own lamps', baked with the ceiling still on
 (bake_light): the viewer's lamps washed the floor out and left the columns
 black. It is kept per corner, over the textures, not baked into one image: an
 atlas of the whole floor would have a texel every few centimetres.
@@ -43,8 +48,12 @@ import make_scenes as ms  # noqa: E402
 # The names gs_sdf's isaac_export.py gives no collider either.
 PRINT = re.compile(r"joint|_label|_text|_paper|caption|_lines|_logo|_qr|_stripe|_mark$|_sheet"
                    r"|_mat(_\d+)?$|_glow|_flower|_cord|_hose_|_tag|_menu")
+STAIRS = re.compile(r"tread|flight|landing(?!.*(wall|window))|stringer|handrail|stair_|stairs_rail"
+                    r"|railing|_steps|2_passage")
 MIN_SIZE = 0.1  # m, the largest side of what is still left out
-CUT_Z = 3.0  # m
+CUT_Z = 3.0  # m over a storey's floor
+HOLLOW = 3  # voxels: a slab is modelled as its skin, up to 0.4 m thick
+SLAB = 0.4  # m, what of a storey's picture is under its floor
 TEXTURE_MAX = 2048  # px; the 8192 ones (the floors) keep 4096: 90 MB each on the GPU, not 350
 LIGHT_STEP = 0.4  # m, the longest edge of the picture's triangles: the light is per corner
 LIGHT_MAX = 4.0  # the brightest light kept (1: a white surface shows white)
@@ -99,7 +108,17 @@ def site(tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         cell = cell[order]
         first = np.r_[True, (np.diff(cell, axis=0) != 0).any(axis=1)]
         points = p[order][first]
-    return voxels + ms.TREE_MAX_VAL, points.astype(np.float32)
+    return fill(voxels) + ms.TREE_MAX_VAL, points.astype(np.float32)
+
+
+def fill(voxels: np.ndarray) -> np.ndarray:
+    """The voxels (V, 3), and those of every gap of up to HOLLOW between two of a
+    column: over a slab's underside there would be a surface 0.2 m under the floor,
+    and surface_heights.py would take the floor's height between the two."""
+    v = voxels[np.lexsort(voxels.T[::-1])]
+    gap = np.where((np.diff(v[:, :2], axis=0) == 0).all(axis=1), np.diff(v[:, 2]) - 1, 0)
+    return np.concatenate([v] + [v[:-1][(gap >= k) & (gap <= HOLLOW)] + [0, 0, k]
+                                 for k in range(1, HOLLOW + 1)])
 
 
 def _batches(arrays, size: int):
@@ -165,12 +184,29 @@ def unlit(glb: bytes, scale: float) -> bytes:
 
 
 # --- Blender ---------------------------------------------------------------
-def read_triangles(bpy, objects) -> np.ndarray:
-    """World-frame triangles (N, 3, 3) of what is solid."""
+def import_usd(bpy, path: str) -> set[str]:
+    """The USD in place of the open file; the names of what has a collider."""
+    from pxr import Usd, UsdPhysics
+
+    for o in list(bpy.data.objects):  # the startup file's; its world takes the USD's sky
+        bpy.data.objects.remove(o)
+    # Unmerged, the parent keeps the prim's name: a mesh that objects share is named once.
+    bpy.ops.wm.usd_import(filepath=path, merge_parent_xform=False)
+    stage = Usd.Stage.Open(path)  # held: its prims go with it
+    return {p.GetParent().GetName() for p in stage.Traverse()
+            if p.HasAPI(UsdPhysics.CollisionAPI)}
+
+
+def name_of(o) -> str:
+    return o.parent.name if o.parent and o.parent.type == "EMPTY" else o.name
+
+
+def read_triangles(bpy, objects, solid) -> np.ndarray:
+    """World-frame triangles (N, 3, 3) of the objects whose name is `solid`."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
     out = []
     for o in objects:
-        if PRINT.search(o.name):
+        if not solid(name_of(o)):
             continue
         ev = o.evaluated_get(depsgraph)
         me = ev.to_mesh()
@@ -244,45 +280,72 @@ def bake_light(bpy, picture) -> None:
     bpy.context.view_layer.objects.active = picture
 
 
-def export_picture(bpy, objects, path: str) -> None:
-    """Everything as one mesh, cut at CUT_Z (3568 objects would be as many draw
-    calls), z up as the viewer's scene is."""
-    import bmesh
-
-    def own_uv(material) -> bool:  # reads the layer by name, not the object's active one
-        return any(n.type == "UVMAP" for n in material.node_tree.nodes)
+def join(bpy, objects):
+    """Everything as one mesh (3568 objects would be as many draw calls), its
+    faces marked where they are stairs."""
+    def uv_name(material):  # the layer it reads by name; None: the object's active one
+        return next((n.uv_map for n in material.node_tree.nodes if n.type == "UVMAP"), None)
 
     bpy.ops.object.select_all(action="DESELECT")
     for o in objects:
         if o.data.users > 1:
             o.data = o.data.copy()
         me = o.data
-        # One UV layer for all, "sim" (the baked textures'): faces whose material
-        # reads the active layer take that one's coordinates.
-        active = next((u for u in me.uv_layers if u.active_render), None)
-        if active is not None and active.name != "sim":
-            if "sim" not in me.uv_layers:
-                active.name = "sim"
-            else:
-                sim = me.uv_layers["sim"]
-                for p in me.polygons:
-                    if not own_uv(o.material_slots[p.material_index].material):
-                        for i in p.loop_indices:
-                            sim.data[i].uv = active.data[i].uv
-                me.uv_layers.remove(me.uv_layers[active.name])
+        # One UV layer for all, "sim" (the baked textures'): each face takes the
+        # coordinates of the layer its material reads.
+        active = next((u.name for u in me.uv_layers if u.active_render), None)
+        if active is not None:
+            layers = {}
+            for u in me.uv_layers:
+                layers[u.name] = np.empty(len(me.loops) * 2, np.float32)
+                u.data.foreach_get("uv", layers[u.name])
+            uv = layers.get("sim", layers[active]).copy().reshape(-1, 2)
+            reads = [uv_name(s.material) if s.material else None for s in o.material_slots]
+            slot = np.empty(len(me.polygons), np.int32)
+            total = np.empty(len(me.polygons), np.int32)
+            me.polygons.foreach_get("material_index", slot)
+            me.polygons.foreach_get("loop_total", total)
+            slot = np.repeat(slot, total)
+            for k, name in enumerate(reads):
+                mine = slot == k
+                uv[mine] = layers.get(name or active, layers[active]).reshape(-1, 2)[mine]
+            while me.uv_layers:
+                me.uv_layers.remove(me.uv_layers[0])
+            me.uv_layers.new(name="sim", do_init=False).data.foreach_set("uv", uv.ravel())
+        if STAIRS.search(name_of(o)):
+            me.attributes.new("stairs", "INT", "FACE").data.foreach_set(
+                "value", np.ones(len(me.polygons), np.int32))
         o.hide_set(False)
         o.select_set(True)
+    for material in bpy.data.materials:
+        for n in material.node_tree.nodes if material.node_tree else ():
+            if n.type == "UVMAP":
+                n.uv_map = "sim"
     joined = objects[0]
     bpy.context.view_layer.objects.active = joined
+    bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
     bpy.ops.object.join()
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    whole = joined.copy()  # with its ceiling: what the light falls through and bounces off
-    whole.data = joined.data.copy()
-    bpy.context.scene.collection.objects.link(whole)
+    return joined
+
+
+def cut(bpy, whole, low: float, high: float, top: float):
+    """A copy of `whole` between `low` and `high`, its stairs up to `top`, in
+    triangles of at most LIGHT_STEP."""
+    import bmesh
+
+    picture = whole.copy()
+    picture.data = whole.data.copy()
+    bpy.context.scene.collection.objects.link(picture)
     b = bmesh.new()
-    b.from_mesh(joined.data)
-    bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], plane_co=(0, 0, CUT_Z),
-                           plane_no=(0, 0, 1), clear_outer=True)
+    b.from_mesh(picture.data)
+    for z in {low, high, top} - {-np.inf, np.inf}:
+        bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:],
+                               plane_co=(0, 0, z), plane_no=(0, 0, 1))
+    stairs = b.faces.layers.int.get("stairs")
+    gone = [f for f in b.faces
+            if not low < f.calc_center_median().z < (top if stairs and f[stairs] else high)]
+    bmesh.ops.delete(b, geom=gone, context="FACES")
     # Halved as often as the longest edge needs and no more: a triangle of no area
     # gets its long edge back from each triangulation.
     longest = max(e.calc_length() for e in b.edges)
@@ -293,38 +356,59 @@ def export_picture(bpy, objects, path: str) -> None:
         bmesh.ops.subdivide_edges(b, edges=[e for e in b.edges if e.calc_length() > LIGHT_STEP],
                                   cuts=1, use_grid_fill=True, use_single_edge=True)
     bmesh.ops.triangulate(b, faces=b.faces[:])
-    b.to_mesh(joined.data)
+    b.to_mesh(picture.data)
     b.free()
-    bake_light(bpy, joined)
+    return picture
+
+
+def export_pictures(bpy, objects, floors: list[float], out: str) -> None:
+    """site.glb, site_1.glb, ...: one per storey's floor, z up as the viewer's scene is."""
+    whole = join(bpy, objects)  # with its ceilings: what the light falls through and bounces off
     for image in bpy.data.images:
         size = max(image.size)
         if size > TEXTURE_MAX:
             image.scale(*(max(1, s * max(TEXTURE_MAX, size // 2) // size) for s in image.size))
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
-                              export_yup=False, export_image_format="JPEG",
-                              export_animations=False, export_vertex_color="ACTIVE")
-    with open(path, "rb") as f:
-        glb = f.read()
-    with open(path, "wb") as f:
-        f.write(unlit(glb, LIGHT_MAX))
+    for k, floor in enumerate(floors):
+        low = floor - SLAB if k else -np.inf
+        top = floors[k + 1] - SLAB if k + 1 < len(floors) else floor + CUT_Z
+        picture = cut(bpy, whole, low, floor + CUT_Z, top)
+        bake_light(bpy, picture)
+        path = os.path.join(out, f"site_{k}.glb" if k else "site.glb")
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
+                                  export_yup=False, export_image_format="JPEG",
+                                  export_animations=False, export_vertex_color="ACTIVE")
+        with open(path, "rb") as f:
+            glb = f.read()
+        with open(path, "wb") as f:
+            f.write(unlit(glb, LIGHT_MAX))
+        print(f"{path}: {len(picture.data.polygons)} triangles, {os.path.getsize(path) / 1e6:.0f} MB")
+        bpy.data.objects.remove(picture)
 
 
 def main(argv: list[str]) -> None:
     import bpy
 
-    name, x, y, z = argv[0], *map(float, argv[1:4])
+    usd = None
+    if argv[0] == "--usd":
+        usd, argv = os.path.abspath(argv[1]), argv[2:]
+    name, spots = argv[0], np.array(argv[1:], float).reshape(-1, 3)
     out = os.path.abspath(os.path.join(ms.REPO, "scenes", name))
     os.makedirs(out, exist_ok=True)
+    if usd:
+        solid = import_usd(bpy, usd).__contains__
+    else:
+        def solid(n):
+            return not PRINT.search(n)
     objects = [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.hide_render]
-    tris = read_triangles(bpy, objects)
+    tris = read_triangles(bpy, objects, solid)
     voxels, points = site(tris)
     ms.write_occupied(os.path.join(out, "octomap.bt"), voxels, ms.RES)
     ms.write_pcd(os.path.join(out, "map.pcd"), points)
-    ms.write_poses(os.path.join(out, "poses.txt"), ms._line(x - 0.5, x + 0.5, y), z)
-    print(f"{out}: {len(tris)} triangles, {len(voxels)} voxels, {len(points)} points")
-    glb = os.path.join(out, "site.glb")
-    export_picture(bpy, objects, glb)
-    print(f"{glb}: {os.path.getsize(glb) / 1e6:.0f} MB")
+    track = [ms._line(x - 0.5, x + 0.5, y) for x, y, _ in spots]
+    ms.write_poses(os.path.join(out, "poses.txt"), np.concatenate(track),
+                   np.repeat(spots[:, 2], [len(t) for t in track]))
+    print(f"{out}: {len(tris)} triangles, {len(voxels)} voxels, {len(points)} points", flush=True)
+    export_pictures(bpy, objects, spots[:, 2].tolist(), out)
 
 
 if __name__ == "__main__":
