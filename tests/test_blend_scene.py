@@ -40,6 +40,21 @@ def test_the_underside_of_a_slab_thinner_than_a_voxel_is_no_height():
     assert np.allclose(pts[:, 2], 0.17, atol=0.001)
 
 
+def test_a_hollow_slab_has_no_surface_inside_and_a_room_stays_open():
+    vox, pts = bs.site(np.concatenate([slab(0.0), slab(-0.2), slab(2.8)]))
+    column = vox[(vox[:, 0] == TREE_MAX_VAL + 5) & (vox[:, 1] == TREE_MAX_VAL + 5)][:, 2]
+    assert sorted(column - TREE_MAX_VAL) == [-3, -2, -1, 27]
+    assert len(np.unique(vox, axis=0)) == len(vox)
+    assert np.allclose(np.unique(np.round(pts[:, 2], 3)), [-0.2, 0.0, 2.8], atol=0.001)
+
+
+def test_stairs_are_known_by_name_and_their_walls_are_not():
+    assert all(bs.STAIRS.search(n) for n in ("atrium_upper_tread_003", "stairs_flight_2",
+                                             "stairs_landing_1", "showroom_handrail_east"))
+    assert not any(bs.STAIRS.search(n) for n in ("stairs_west_wall", "stairs_landing_2_back_wall",
+                                                 "hall_s_ceiling_passage_north", "cafe_ceiling"))
+
+
 def test_samples_are_dense_on_a_sliver_and_stay_on_the_triangle():
     tri = np.array([[[0, 0, 0], [10, 0, 0], [10, 0.01, 0]]], float)
     p = np.concatenate(list(bs.samples(tri)))

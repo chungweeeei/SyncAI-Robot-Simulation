@@ -117,6 +117,9 @@ def test_the_mesh_site_is_the_maps_own_glb_and_the_voxels_without_one(tmp_path):
     tiles = site_tiles.load_or_build(None, str(map_dir), str(tmp_path / "cache"), "mesh")
     assert [t.glb for t in tiles] == [glb]
     assert tiles[0].triangles == 2 * len(rects)
+    (map_dir / "site_1.glb").write_bytes(glb)
+    tiles = site_tiles.load_or_build(None, str(map_dir), str(tmp_path / "cache"), "mesh")
+    assert [t.storey for t in tiles] == [0, 1]
 
     (map_dir / "site.glb").unlink()
     stats = SimpleNamespace(cache_key="k", options={}, map_name="map")

@@ -356,17 +356,51 @@ drive with `syncai_ctl teleop`, not with goals.
 
 `scripts/blend_scene.py`, run by Blender on the host, writes a modelled site
 the way a mapped one is written, into `scenes/<name>/` (gitignored), plus
-`site.glb`, the model as the viewer shows it (`visual_mesh: mesh`; the panel's
-Site switch goes to the voxels and back). The model's mesh is a picture only:
-the lidar, the ground and the contacts are the 0.1 m voxels sampled from it.
+`site.glb`, the model as the viewer shows it, a file per storey (`site_1.glb`, ...;
+`visual_mesh: mesh`; the panel's Site switch goes to the voxels and back). The
+model's mesh is a picture only: the lidar, the ground and the contacts are the
+0.1 m voxels sampled from it.
 Its light is baked from the model's own lamps (Cycles, on the Mac's GPU), so it
 looks as it does in Blender; glass, metal and what glows are lit by the viewer.
 The profile (`config/params/scenes/<name>.yaml`) is written by hand.
 
+Two sites are made so: `map_1221`, the building's 1F and 2F with the stairs
+between them, and `dp_1f`, the older model of 1F alone.
+
 ```bash
-# on the host; ~9 min in all
-G=../gs_sdf; M=$G/blender/1f_full_rebuilt_model_j.blend; W=$(mktemp -d)
 b() { /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec --python-exit-code 1 "$@"; }
+# map_1221, on the host, ~12 min, from the USD gs_sdf exports (its materials are baked already; gs_sdf's
+# restore/README.md). The numbers are a spot of open, level floor per storey (x y z), one over the other
+b -P scripts/blend_scene.py -- --usd ../gs_sdf/blender/building_1221_c_usd/building_1221_c.usda \
+    map_1221 0.2 2.9 0 0.2 2.9 5.45
+SIM_ARGS="--profile /home/syncrobotic/sim/config/params/scenes/map_1221.yaml" docker compose up -d
+```
+
+It is named after the workspace's `map/map_1221`, the scan it was modelled from, but its
+frame is the model's: 1F at 0, 2F at 5.45, the restaurant at -0.25. From the scan's frame
+to it: turn 1.85 degrees about z, then up 0.553 m; the scan also has 2F 0.23 m too high and
+the corridor to the restaurant turned 0.5 degrees (gs_sdf's `restore/frames.py`). So
+waypoints, keepouts and an initial pose of `map/map_1221` do not apply as they are. The two
+share `cache/map_1221` and `config/maps/*/map_1221.yaml`, whose stair walks are in the
+model's frame: move them aside to run the sim on the scan itself. Checked 2027-01-01: 4.1 M voxels; from the
+spawn the floor is one piece, 1F with the restaurant and the cafe, and 2F over the stairs
+(0.25 m clearance); the three stairs are fitted with 33 risers each, as modelled, residuals
+3-5 mm; the stand-in controller stood 5 s at eight places on both storeys, two landings
+and the corridor's slope, no falls, x0.99 of real time; the picture (6.3 M triangles,
+348 MB) ran at 60 fps in Chrome on an M4 Pro.
+
+With the whole stack on it (the same day, navigation on the workspace's `map/map_1221`):
+SyncAI-Robot-Control climbed each of the three stairs from 1F to 2F on HimLoco without a
+fall, steered along the stair walks; the localizer stood within 0.02-0.23 m of the sim's
+pose; goals on 1F, in the restaurant and on 2F were walked to. Navigation does not get from
+1F to 2F: the planner's route turns 0.1 m from the wall on the west stairwell's first
+landing, and enters the showroom's stair from its side, under the flight. Going down
+was tried once and stopped on a landing. The scene's own `octomap.bt` is no map to navigate
+on: it has no free space, which the planner asks for.
+
+```bash
+# dp_1f, on the host, b() as above; ~9 min in all
+G=../gs_sdf_1225; M=$G/blender/1f_full_rebuilt_model_j.blend; W=$(mktemp -d)
 # the model's procedural materials baked to textures (gs_sdf's scripts), into $W/sim.blend
 b $M -P $G/small/photo_color.py -- dump $W
 b $M -P $G/small/isaac_export.py -- $W/isaac $W/dump.npz $W/sim.blend
@@ -385,8 +419,8 @@ HimLoco, no falls, x1.00 of real time.
 What to trust it for: heights are the model's, but an edge (a wall, a table, a
 kerb) is where the 0.1 m grid puts it, up to 10 cm off, so no gap is to be
 judged by it. Glass is a wall, to the lidar too. Print and mats are left out.
-The stairs are voxel steps: climbing them needs a walk and a shape
-(`config/maps/stair_walks/`, `config/maps/stair_shapes/`), which this site has not. All
+Stairs are voxel steps until a walk over them is written
+(`config/maps/stair_walks/`): `map_1221` has one per stair, `dp_1f` none. All
 of it is fixed; what should move has to be a prop.
 
 ### The whole stack around it

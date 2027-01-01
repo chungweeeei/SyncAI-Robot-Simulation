@@ -1,0 +1,12 @@
+# The building's 1F and 2F as modelled in Blender from the 1221 scan (gs_sdf's
+# building_1221_c), made by scripts/blend_scene.py; README, "A site from a Blender
+# model". Its frame is the model's own (1F floor at 0, 2F at 5.45), not the
+# workspace's map/map_1221's (README has the turn and the lift between them).
+#   python3 -m syncai_sim --profile /home/syncrobotic/sim/config/params/scenes/map_1221.yaml
+
+map_dir: /home/syncrobotic/sim/scenes/map_1221
+use_ini_initial_pose: false
+spawn: [0.2, 2.9, 0, -1.5708]   # x y z(hint) yaw: the main hall; z 5.45 is the same spot on 2F
+visual_mesh: mesh
+# The clipping is for a lidar map's stray returns; here a one-voxel post is a post.
+clip_spikes_above_neighbours_m: 0

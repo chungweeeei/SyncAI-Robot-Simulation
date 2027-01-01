@@ -1,0 +1,57 @@
+# Stand-in walks over map_1221's stairs (a Blender model, so no mapping
+# track climbed them), for surface_heights.py's flight fit (its module
+# docstring): each a polyline of [x, y, ground] in the model's frame, level on
+# its landings. Read off the model's treads, 2027-01-01. From 1F to 2F is 5.45 m,
+# 33 risers on each of the three.
+
+walks:
+  # The main hall's steel stair, a U: up north at x 5.7, back south at x 3.9.
+  - name: main hall
+    points:
+      - [5.72, -13.6, 0]
+      - [5.72, -12.15, 0]
+      - [5.72, -7.7, 2.58]
+      - [5.72, -6.8, 2.58]
+      - [3.9, -6.8, 2.58]
+      - [3.9, -7.7, 2.58]
+      - [3.9, -12.45, 5.45]
+      - [3.9, -14.2, 5.45]
+
+  # The showroom's, straight up north. It starts on its two-step base (0.33),
+  # which is open to the east only (glass to the south, a rail to the west).
+  - name: showroom
+    points:
+      - [13.1, 20.2, 0.33]
+      - [13.1, 21.45, 0.33]
+      - [13.1, 25.4, 2.63]
+      - [13.1, 26.7, 2.63]
+      - [13.1, 31.5, 5.45]
+      - [13.1, 33.0, 5.45]
+
+  # The west stairwell, four flights, out on 2F through its passage.
+  - name: west stairwell
+    points:
+      - [-11.35, -12.8, 0]
+      - [-11.35, -11.3, 0]
+      - [-11.35, -9.2, 1.32]
+      - [-11.35, -8.3, 1.32]
+      - [-9.57, -8.3, 1.32]
+      - [-9.57, -9.4, 1.32]
+      - [-9.57, -11.8, 2.81]
+      - [-9.57, -12.5, 2.81]
+      - [-11.35, -12.5, 2.81]
+      - [-11.35, -11.3, 2.81]
+      - [-11.35, -9.2, 4.13]
+      - [-11.35, -8.3, 4.13]
+      - [-9.57, -8.3, 4.13]
+      - [-9.57, -9.4, 4.13]
+      - [-9.57, -11.6, 5.45]
+      - [-9.57, -12.8, 5.45]
+
+  # 2F south: five risers down west from the lobby to the passage.
+  - name: 2F south passage
+    points:
+      - [0.5, -18.5, 5.45]
+      - [-1.45, -18.5, 5.45]
+      - [-2.75, -18.5, 4.76]
+      - [-4.5, -18.5, 4.76]

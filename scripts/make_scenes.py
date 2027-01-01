@@ -435,12 +435,12 @@ def write_pcd(path: str, pts: np.ndarray) -> None:
         f.write(header.encode("ascii") + data.astype("<f4").tobytes())
 
 
-def write_poses(path: str, track: np.ndarray, ground: float = 0.0) -> None:
+def write_poses(path: str, track: np.ndarray, ground: float | np.ndarray = 0.0) -> None:
     """poses.txt as the workspace's mapping writes it: name, IMU x y z, the
-    orientation (w x y z) level."""
+    orientation (w x y z) level. `ground` is the floor's height, one or per keyframe."""
     with open(path, "w") as f:
-        for k, (x, y) in enumerate(track):
-            f.write(f"{k}.pcd {x:.4f} {y:.4f} {ground + LIDAR_HEIGHT:.4f} 1 0 0 0\n")
+        for k, ((x, y), z) in enumerate(zip(track, np.broadcast_to(ground, len(track)))):
+            f.write(f"{k}.pcd {x:.4f} {y:.4f} {z + LIDAR_HEIGHT:.4f} 1 0 0 0\n")
 
 
 def _num(v) -> str:

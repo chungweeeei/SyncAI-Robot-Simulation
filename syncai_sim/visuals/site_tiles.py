@@ -13,9 +13,10 @@ texture coordinates (quad_corners says which corner is which), so the
 geometry stays what it was: two triangles per rectangle. A tile is ~1600
 rectangles and a 512 x 512 atlas on dp; the GLB's PNG is a few tens of KB.
 
-`visual_mesh: mesh` is the map directory's own `site.glb` as it is, one tile
-(scripts/blend_scene.py writes it from the Blender model the site's voxels
-were made of): its materials are its look, so neither look touches it.
+`visual_mesh: mesh` is the map directory's own `site.glb` as it is (and
+`site_1.glb`, ... for the storeys above), one tile each
+(scripts/blend_scene.py writes them from the Blender model the site's voxels
+were made of): their materials are their look, so neither look touches them.
 
 The `photo` look paints the same texels with the colour the
 mapping run's camera saw at each voxel (voxel_colour.py, visual.shade_photo)
@@ -227,11 +228,14 @@ def load_or_build(world: World, map_dir: str, cache_dir: str, visual_mesh: str,
     if look not in visual.LOOKS:
         raise ValueError(f"look {look!r}: " + " | ".join(visual.LOOKS))
     if visual_mesh == "mesh":
-        path = os.path.join(map_dir, "site.glb")
-        if os.path.isfile(path):
+        tiles = []
+        while os.path.isfile(path := os.path.join(
+                map_dir, f"site_{len(tiles)}.glb" if tiles else "site.glb")):
             with open(path, "rb") as f:
                 glb = f.read()
-            return [Tile(0, 0, 0, 0, glb, _glb_triangles(glb))]
+            tiles.append(Tile(len(tiles), 0, 0, 0, glb, _glb_triangles(glb)))
+        if tiles:
+            return tiles
         log(f"[tiles] no {path}: the voxels are shown instead")
     colour_table = None
     if look == "photo":
