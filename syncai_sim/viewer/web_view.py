@@ -290,7 +290,7 @@ class WebView:
         self._look = gui.add_dropdown(
             "Look", list(visual.LOOKS), initial_value=getattr(self.sim.cfg, "visual_look", "ramp"),
             hint="ramp: colour by height, shaded by the lidar's intensity; photo: the colour the "
-                 "mapping run's camera saw (config/colour/<map>.npz, scripts/colour_map.py), "
+                 "mapping run's camera saw (config/maps/colour/<map>.npz, scripts/colour_map.py), "
                  "grey where it never looked")
 
         @self._site_mode.on_update

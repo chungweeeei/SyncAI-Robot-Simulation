@@ -1,7 +1,7 @@
 """Floors that grip differently: per map, boxes of floor with their own
 sliding friction, for walking a controller over wet tiles or ice.
 
-`config/friction/<map>.yaml` lists them:
+`config/maps/friction/<map>.yaml` lists them:
 
     zones:
       - name: wet tiles
@@ -37,7 +37,7 @@ import numpy as np
 from syncai_sim import REPO_DIR
 from syncai_sim.world.files import map_name, read_map_yaml
 
-FRICTION_DIR = os.path.join(REPO_DIR, "config", "friction")
+FRICTION_DIR = os.path.join(REPO_DIR, "config", "maps", "friction")
 
 Zone = tuple[str, tuple[float, float, float, float], float]
 

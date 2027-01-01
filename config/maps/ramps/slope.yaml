@@ -1,5 +1,5 @@
 # Written by scripts/make_scenes.py from its constants; edit there and rerun.
-# The slope scene's lanes (config/ramps/dp.yaml says what a ramp box does):
+# The slope scene's lanes (config/maps/ramps/dp.yaml says what a ramp box does):
 # the band holds the floor, the ramp and the platform, not the walls.
 
 ramps:

@@ -69,7 +69,7 @@ class SimConfig:
     seed: int = 0
     terrain: TerrainPatchConfig = field(default_factory=TerrainPatchConfig)
     visual_mesh: str = "voxels"  # the browser's site: voxels | mesh (site_tiles.py)
-    visual_look: str = "ramp"  # its look: ramp | photo (visual.py; photo needs config/colour/<map>.npz)
+    visual_look: str = "ramp"  # its look: ramp | photo (visual.py; photo needs config/maps/colour/<map>.npz)
     # fitted = the fitted flights as fixed boxes (stairs.py); voxels = the
     # patch's boxes there too, risers on the 0.1 m column grid (the sim before 2026-10-25)
     stairs: str = "fitted"

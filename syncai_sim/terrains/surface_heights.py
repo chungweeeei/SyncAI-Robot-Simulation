@@ -38,14 +38,14 @@ points near the track:
 dp's stairwell fits with residuals of 1-1.6 cm.
 
 **Stairs the track never climbed** (`read_stair_walks`) get the same fit from a
-stand-in walk, `config/stair_walks/<map>.yaml`: per stair a polyline of
+stand-in walk, `config/maps/stair_walks/<map>.yaml`: per stair a polyline of
 (x, y, ground), level for a metre at both ends and on each landing, resampled
 every `WALK_STEP` into keyframes. The planner routes over such stairs
 (`stair_detect`), so the robot climbs them.
 
 **Measured stairs** (`read_stair_shapes`). The lidar's points can be wrong about a
 stair: dp's west stairwell read 0.161-0.174 m risers on 0.22-0.255 m treads where
-the building has 0.19 on 0.27, and HimLoco fell there. `config/stair_shapes/<map>.yaml`
+the building has 0.19 on 0.27, and HimLoco fell there. `config/maps/stair_shapes/<map>.yaml`
 gives the taped tread and riser per stair, with a box in the map frame. A flight
 in the box keeps that tread; n is one of the two whole numbers around rise /
 riser, within `SHAPE_RISER_TOL` of the tape, whichever the points fit better (the
@@ -54,7 +54,7 @@ whatever its residual: the tape is the truth here.
 
 **Ramps** (`smooth_ramps`). A floor that slopes across voxel layers keeps a lip at
 each, because the median does not vote across one (dp's 1F ridge: 6-9 cm, 5 falls
-in 19 crossings). `config/ramps/<map>.yaml` lists such places as boxes with a
+in 19 crossings). `config/maps/ramps/<map>.yaml` lists such places as boxes with a
 height band; inside one, a top is the mean of the band within `RAMP_RADIUS`.
 
 All of this moves where the feet touch, nothing else: the lidar and the
@@ -119,17 +119,17 @@ FLIGHT_TREADS = (0.22, 0.33)  # m
 FLIGHT_OFFSET = 0.07  # m, the points against the landings
 FLIGHT_MAX_ERR = 0.03  # m, mean (truncated) residual of a fit that is used
 FLIGHT_END = 0.6  # m at most between a flight's end riser and the landing floor it is joined to
-SHAPES_DIR = os.path.join(REPO_DIR, "config", "stair_shapes")
+SHAPES_DIR = os.path.join(REPO_DIR, "config", "maps", "stair_shapes")
 SHAPE_RISER_TOL = 0.015  # m: a count of risers whose riser is this far off the tape is not a candidate
 # Stair walks (read_stair_walks): keyframes this far apart, as on dp's track
 # over a flight (0.05-0.5 m), so _flight_runs' +-2 keyframes span 0.8 m.
 WALK_STEP = 0.2
-WALKS_DIR = os.path.join(REPO_DIR, "config", "stair_walks")
+WALKS_DIR = os.path.join(REPO_DIR, "config", "maps", "stair_walks")
 
 # Ramps (smooth_ramps): the box mean's half width in columns. 0.7 m spreads a
 # 9 cm lip over seven columns (1.3 cm each) and is under half of dp's hump.
 RAMP_RADIUS = 3
-RAMPS_DIR = os.path.join(REPO_DIR, "config", "ramps")
+RAMPS_DIR = os.path.join(REPO_DIR, "config", "maps", "ramps")
 
 
 class SurfaceHeights:

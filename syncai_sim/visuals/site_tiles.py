@@ -19,7 +19,7 @@ were made of): its materials are its look, so neither look touches it.
 
 The `photo` look paints the same texels with the colour the
 mapping run's camera saw at each voxel (voxel_colour.py, visual.shade_photo)
-when the map has a table (config/colour/<map>.npz); without one the ramp
+when the map has a table (config/maps/colour/<map>.npz); without one the ramp
 is shown and the log says why.
 
 The voxels are cached as cache/<map>/site_tiles-voxels-<look>.npz (the GLB

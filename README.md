@@ -43,8 +43,8 @@ config/
   params/sim_params.yaml             every parameter, with why it is what it is; always loaded
   params/scenes/                     a profile per made site
   controller/syncai_control.toml     SyncAI-Robot-Control's config on the sim
-  ramps/, stair_walks/, stair_shapes/, friction/   per map: sloping floors, stairs the mapping track never climbed, stairs measured on site, slippery floors
-  colour/, lidar/                    what the camera saw per voxel, per map; the MID360's recorded pattern (a README in each)
+  maps/                              a file per map, by its name: ramps/ (sloping floors), stair_walks/ (stairs the mapping track never climbed), stair_shapes/ (stairs measured on site), friction/ (slippery floors), colour/ (what the camera saw per voxel; a README in it)
+  lidar/                             the MID360's recorded pattern (a README in it)
 syncai_sim/                        the package (python3 -m syncai_sim)
   __main__.py, config.py             the wall-clock main loop; the parameters and the INI
   world/                             octomap.bt -> the voxel grid, the truth for rays and ground (build, btree, voxel_grid, greedy_mesh, storeys; pcd and files: reading map.pcd, the caches)
@@ -62,7 +62,7 @@ scripts/
   controller_bench.py                the sim headless with a stand-in or beside a real controller: falls, posture, the links' counters
   spin_sleep.sh, spin_sleep.c        OrbStack only: a shim that ends a controller's sleeps on time
   make_scenes.py, blend_scene.py     test sites by script; a site from a Blender model
-  lidar_pattern.py, colour_map.py    rebuild config/lidar's pattern and a config/colour table from a bag
+  lidar_pattern.py, colour_map.py    rebuild config/lidar's pattern and a config/maps/colour table from a bag
 docs/architecture.md               the layers, one physics tick, what a controller needs from the sim
 .claude/skills/                    MuJoCo references for Claude Code
 tests/                             pytest; test_simulator_site runs the whole sim on the workspace's map/dp (skips without it)
@@ -315,9 +315,9 @@ spawns the robot, so the two agree at the start.
 
 `scripts/make_scenes.py` writes six sites as a mapped one is written
 (`octomap.bt`, `map.pcd`, `poses.txt`) into `scenes/<name>/`, generated and
-gitignored, and the files a mapped site keeps here (`config/ramps/<name>.yaml`,
-`config/friction/<name>.yaml`, `config/stair_walks/<name>.yaml` and
-`config/stair_shapes/<name>.yaml` for stairs15 and all) and
+gitignored, and the files a mapped site keeps here (`config/maps/ramps/<name>.yaml`,
+`config/maps/friction/<name>.yaml`, `config/maps/stair_walks/<name>.yaml` and
+`config/maps/stair_shapes/<name>.yaml` for stairs15 and all) and
 a profile per site (`config/params/scenes/<name>.yaml`: the map, the spawn).
 The sim reads them like any map, so nothing in it knows they are made.
 
@@ -330,7 +330,7 @@ The sim reads them like any map, so nothing in it knows they are made.
 | `course` | one corridor along x: friction 0.4 (x 2 .. 5), friction 0.2 (x 5 .. 8), a 0.5 m hill at x 9.5 (10 deg up, 15 deg down), a second at x 17.5 (10 deg both ways) whose way up has friction 0.4 | (0, 0) facing +x |
 | `all` | the five above as bays side by side, each as it is on its own, open onto a 6 m level apron (x -6 .. 0): from +y flat (y 10.3 .. 17.7), friction (2.0 .. 10.0), slope (-7.7 .. 1.7), stairs15 (-13.4 .. -8.0), course (-17.7 .. -13.7); a bay's y is its own scene's plus 14.0 / 6.0 / -3.0 / -10.7 / -15.7 | (-3, 0) on the apron, facing the slope's 5 deg lane |
 
-A floor's friction is a file of boxes per map (`config/friction/<map>.yaml`,
+A floor's friction is a file of boxes per map (`config/maps/friction/<map>.yaml`,
 `terrains/friction.py`): inside one, the terrain boxes under the feet take its
 sliding friction and decide the contact's (MuJoCo would otherwise take the
 larger of floor and foot, and the feet's is 1.0); elsewhere, and on every map
@@ -386,7 +386,7 @@ What to trust it for: heights are the model's, but an edge (a wall, a table, a
 kerb) is where the 0.1 m grid puts it, up to 10 cm off, so no gap is to be
 judged by it. Glass is a wall, to the lidar too. Print and mats are left out.
 The stairs are voxel steps: climbing them needs a walk and a shape
-(`config/stair_walks/`, `config/stair_shapes/`), which this site has not. All
+(`config/maps/stair_walks/`, `config/maps/stair_shapes/`), which this site has not. All
 of it is fixed; what should move has to be a prop.
 
 ### The whole stack around it
@@ -450,7 +450,7 @@ voxel, not at the 0.1 m grid. In order:
 3. Every flight the track climbed is fitted as a staircase of equal risers and
    treads, stood on as fixed boxes (`stairs: fitted`).
 
-What the map cannot say is a file per map: `config/stair_walks/` (a stair the
+What the map cannot say is a file per map, in `config/maps/`: `stair_walks/` (a stair the
 track never climbed), `stair_shapes/` (risers and treads measured on site),
 `ramps/` (floors that slope across voxel layers), `friction/`. A fault in the
 octomap itself is fixed in the map: the workspace's `docs/octomap-repair.md`.
@@ -477,7 +477,7 @@ Worth measuring on the real G23.
 senses, or `mesh`, the map's own `site.glb` where it has one. `visual_look` picks
 the voxels' colour: `ramp`, by height, shaded by the lidar's intensity (floor
 lines, door frames and stair nosings show); or `photo`, what the mapping run's
-camera saw, from `config/colour/<map>.npz` (`config/colour/README.md`; grey where
+camera saw, from `config/maps/colour/<map>.npz` (`config/maps/colour/README.md`; grey where
 it never looked). The site goes to the browser as 10 m tiles per storey, a texel
 per voxel face. The feet stand on the measured floor, so the robot can look a few
 centimetres off the drawn one. The storeys come from `poses.txt`

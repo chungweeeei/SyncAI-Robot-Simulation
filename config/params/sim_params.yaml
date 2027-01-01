@@ -37,7 +37,7 @@ visual_mesh: voxels
 # The site's look (the panel's Look switch; visual.py): "ramp" = colour
 # by height, shaded by the lidar's intensity; "photo" = the colour the
 # mapping run's camera saw at each voxel (voxel_colour.py), from
-# config/colour/<map>.npz built by scripts/colour_map.py out of the run's
+# config/maps/colour/<map>.npz built by scripts/colour_map.py out of the run's
 # bag; without that file the ramp is shown. Grey where the camera never
 # looked (the robot's back, ceilings).
 visual_look: ramp

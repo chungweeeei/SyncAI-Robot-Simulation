@@ -29,7 +29,7 @@ and sides, the ceilings, the far side of anything — so the photo look
 falls back to a neutral shading there (visual.shade_photo), and shadows,
 exposure and white balance are baked in as the camera had them.
 
-The table lives in config/colour/<map>.npz (COLOUR_DIR, next to the stair
+The table lives in config/maps/colour/<map>.npz (COLOUR_DIR, next to the stair
 walks and ramps: a per-map file of the sim's, built by scripts/colour_map.py
 from the bag and the replayed odometry, not from the map directory alone, so
 not a cache). The sim reads it when the look is `photo` and checks it is for
@@ -52,7 +52,7 @@ from syncai_sim.world.voxel_grid import VoxelGrid, linear, median_per_key, table
 from syncai_sim import REPO_DIR
 
 FORMAT = 1
-COLOUR_DIR = os.path.join(REPO_DIR, "config", "colour")
+COLOUR_DIR = os.path.join(REPO_DIR, "config", "maps", "colour")
 # Returns nearer than this are the robot's own body (the MID360 sees its
 # back and the operator's legs); farther than MAX_RANGE a voxel is under a
 # pixel wide in a 1280 px fisheye (0.1 m at 30 m = 1.4 px) and its colour

@@ -1,4 +1,4 @@
-# config/colour — what the camera saw, per voxel, per map
+# config/maps/colour — what the camera saw, per voxel, per map
 
 `<map>.npz` is the colour of each voxel of `map/<map>/octomap.bt` as the
 camera of the mapping run saw it (`syncai_sim/visuals/voxel_colour.py`): the
