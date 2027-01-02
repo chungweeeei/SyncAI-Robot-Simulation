@@ -112,3 +112,7 @@ flood the controller with states.
 The robot's controllers drive the joints over CAN, so this link's command half
 has no user but the stand-in; its state datagram is what the benches read. How to
 run either is in README, "Running".
+
+Measured with g2-device-control's PPO policy (2026-11-15), the policy's doing and
+not the sim's: turning in place drifts, 0.32-0.38 m after 180 deg to the left and
+0.15-0.21 m to the right, so the robot ends away from a goal that ends in a turn.
