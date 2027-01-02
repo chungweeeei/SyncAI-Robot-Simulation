@@ -16,6 +16,10 @@ Measured 2026-11-05: a ~0.55 s stall left the clouds 0.45 s ahead of the
 host, past lio_bridge's 100 ms of TF, and the robot's local costmap dropped
 every cloud from then on. Here a burst always repays the whole debt before
 the clock reads the sim's time, and a debt it cannot is never repaid.
+
+The price is a sim slower than the wall where a late loop is the rule: x0.95 on
+OrbStack with the lidar on and the whole stack running (2026-11-15), its VM's 3 ms
+timer tick plus a 6-7 ms scan being more than the 8 ms burst.
 """
 
 from __future__ import annotations

@@ -443,19 +443,6 @@ SyncAI-Robot-Control (2027-01-01, "A site from a Blender model").
 > up disabled: restart the controller with it, and Point-LIO (the backend's
 > `POST /api/v1/robot/restart`), whose odometry otherwise diverges.
 
-What was measured there, so nobody measures it twice:
-
-* **The sim runs at x0.95 of real time on OrbStack** with the lidar on: the VM's
-  3 ms timer tick plus a 6-7 ms scan exceed the 8 ms a late loop may catch up.
-  Not fixed.
-* **The body walks at 0.82 of the commanded AXES** forwards under
-  g2-device-control's PPO policy, as the real robot does (0.78-0.82). That is
-  why driver_manager scales its commands by 1.40: right on the sim too.
-* **Turning in place drifts** under that policy: 0.32-0.38 m displaced after
-  180 deg to the left, 0.15-0.21 m to the right, more at a slower turn. That,
-  not the navigation, is why the robot ends away from a goal that ends in a
-  turn. Standing still it does not drift. Not checked on the real robot.
-
 ## The world, the robot, the rules
 
 **World** (`world/`). `octomap.bt` is parsed into a dense voxel grid and cleaned
